@@ -1,0 +1,25 @@
+{
+  "name": "sistema-archivo-colegio-los-samanes",
+  "version": "1.0.0",
+  "description": "Sistema de Información del Área de Archivo – Colegio Los Samanes (Proyecto de Trabajo 2027)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node --no-warnings server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node --no-warnings server/index.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "multer": "^2.0.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.5.0",
+    "vite": "^6.3.5"
+  }
+}
