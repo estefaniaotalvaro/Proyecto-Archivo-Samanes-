@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import { db, formatDbError, generateConsecutive, logMovement, resolveAccountingCategory } from '../../baseDatos.js';
+import { COLS, db, formatDbError, generateConsecutive, logMovement, resolveAccountingCategory } from '../../baseDatos.js';
 import { requireAuth } from '../../autenticacion.js';
 
 const router = Router();
 router.use(requireAuth);
 
 router.get('/next-consecutive', (_req, res) => {
-  res.json({ consecutive: generateConsecutive('received_documents', 'ENT') });
+  res.json({ consecutive: generateConsecutive('documentos_recibidos', 'ENT') });
 });
 
 // RF02: Consultar documentos recibidos por dependencia, clasificación, categoría contable, fechas
@@ -31,89 +31,91 @@ router.get('/', (req, res) => {
   if (q.trim()) {
     const like = `%${q.trim()}%`;
     where.push(`(
-      rd.consecutive LIKE ? OR rd.title LIKE ? OR rd.delivered_by LIKE ?
-      OR rd.received_by LIKE ? OR rd.person_name LIKE ? OR rd.person_identification LIKE ?
-      OR rd.observations LIKE ? OR rd.accounting_category LIKE ?
+      dr.consecutivo LIKE ? OR dr.titulo LIKE ? OR dr.entregado_por LIKE ?
+      OR dr.recibido_por LIKE ? OR dr.nombre_persona LIKE ? OR dr.identificacion_persona LIKE ?
+      OR dr.observaciones LIKE ? OR dr.categoria_contable LIKE ?
     )`);
     params.push(like, like, like, like, like, like, like, like);
   }
-  if (dependency_id) { where.push('rd.dependency_id = ?'); params.push(Number(dependency_id)); }
-  if (document_type_id) { where.push('rd.document_type_id = ?'); params.push(Number(document_type_id)); }
-  if (classification_group) { where.push('rd.classification_group = ?'); params.push(classification_group); }
+  if (dependency_id) { where.push('dr.id_dependencia = ?'); params.push(Number(dependency_id)); }
+  if (document_type_id) { where.push('dr.id_tipo_documento = ?'); params.push(Number(document_type_id)); }
+  if (classification_group) { where.push('dr.grupo_clasificacion = ?'); params.push(classification_group); }
   if (exclude_classification) {
     const excluded = String(exclude_classification).split(',').map((s) => s.trim()).filter(Boolean);
     if (excluded.length) {
-      where.push(`rd.classification_group NOT IN (${excluded.map(() => '?').join(', ')})`);
+      where.push(`dr.grupo_clasificacion NOT IN (${excluded.map(() => '?').join(', ')})`);
       params.push(...excluded);
     }
   }
-  if (classification_sub) { where.push('rd.classification_sub = ?'); params.push(classification_sub); }
+  if (classification_sub) { where.push('dr.subclasificacion = ?'); params.push(classification_sub); }
   if (accounting_category.trim()) {
-    where.push("(COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') LIKE ?)");
+    where.push("(COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') LIKE ?)");
     params.push(`%${accounting_category.trim()}%`);
   }
-  if (accounting_category_id) { where.push('rd.accounting_category_id = ?'); params.push(Number(accounting_category_id)); }
-  if (status) { where.push('rd.status = ?'); params.push(status); }
-  if (from_date) { where.push('rd.received_date >= ?'); params.push(from_date); }
-  if (to_date) { where.push('rd.received_date <= ?'); params.push(to_date); }
+  if (accounting_category_id) { where.push('dr.id_categoria_contable = ?'); params.push(Number(accounting_category_id)); }
+  if (status) { where.push('dr.estado = ?'); params.push(status); }
+  if (from_date) { where.push('dr.fecha_recepcion >= ?'); params.push(from_date); }
+  if (to_date) { where.push('dr.fecha_recepcion <= ?'); params.push(to_date); }
 
   const sql = `
-    SELECT rd.*,
-      d.name AS dependency_name,
-      dt.name AS document_type_name,
-      COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') AS accounting_category_code,
-      COALESCE(ac.name, NULLIF(rd.accounting_category, ''), '') AS accounting_category_name,
-      f.code AS folder_code, f.name AS folder_name,
-      b.code AS box_code, s.code AS shelf_code,
+    SELECT ${COLS.documentoRecibido('dr.')},
+      d.nombre AS dependency_name,
+      td.nombre AS document_type_name,
+      COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') AS accounting_category_code,
+      COALESCE(cc.nombre, NULLIF(dr.categoria_contable, ''), '') AS accounting_category_name,
+      c.codigo AS folder_code, c.nombre AS folder_name,
+      cj.codigo AS box_code, e.codigo AS shelf_code,
       (
-        (SELECT COUNT(*) FROM movements m WHERE m.entity_type = 'received_document' AND m.entity_id = rd.id AND m.note_type != '')
-        + CASE WHEN TRIM(rd.observations) != '' THEN 1 ELSE 0 END
+        (SELECT COUNT(*) FROM movimientos m WHERE m.tipo_entidad = 'received_document' AND m.id_entidad = dr.id AND m.tipo_nota != '')
+        + CASE WHEN TRIM(dr.observaciones) != '' THEN 1 ELSE 0 END
       ) AS notes_count
-    FROM received_documents rd
-    JOIN dependencies d ON d.id = rd.dependency_id
-    JOIN document_types dt ON dt.id = rd.document_type_id
-    LEFT JOIN document_types ac ON ac.id = rd.accounting_category_id
-    LEFT JOIN folders f ON f.id = rd.folder_id
-    LEFT JOIN boxes b ON b.id = f.box_id
-    LEFT JOIN shelves s ON s.id = b.shelf_id
+    FROM documentos_recibidos dr
+    JOIN dependencias d ON d.id = dr.id_dependencia
+    JOIN tipos_documentales td ON td.id = dr.id_tipo_documento
+    LEFT JOIN tipos_documentales cc ON cc.id = dr.id_categoria_contable
+    LEFT JOIN carpetas c ON c.id = dr.id_carpeta
+    LEFT JOIN cajas cj ON cj.id = c.id_caja
+    LEFT JOIN estantes e ON e.id = cj.id_estante
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY rd.received_date DESC, rd.id DESC
+    ORDER BY dr.fecha_recepcion DESC, dr.id DESC
   `;
   res.json({ documents: db.prepare(sql).all(...params) });
 });
 
 router.get('/:id/notes', (req, res) => {
   const id = Number(req.params.id);
-  const doc = db.prepare('SELECT id, observations, status, created_by, received_by, created_at FROM received_documents WHERE id = ?').get(id);
+  const doc = db.prepare(
+    'SELECT id, observaciones, estado, creado_por, recibido_por, fecha_creacion FROM documentos_recibidos WHERE id = ?'
+  ).get(id);
   const notes = db.prepare(`
-    SELECT m.id, m.entity_type, m.entity_id, m.note_type,
-      m.details AS description,
-      COALESCE(u.full_name, m.user_name) AS created_by,
-      m.created_at
-    FROM movements m
-    LEFT JOIN users u ON u.id = m.user_id
-    WHERE m.entity_type = 'received_document' AND m.entity_id = ? AND m.note_type != ''
+    SELECT m.id, m.tipo_entidad AS entity_type, m.id_entidad AS entity_id, m.tipo_nota AS note_type,
+      m.detalles AS description,
+      COALESCE(u.nombre_completo, m.nombre_usuario) AS created_by,
+      m.fecha_creacion AS created_at
+    FROM movimientos m
+    LEFT JOIN usuarios u ON u.id = m.id_usuario
+    WHERE m.tipo_entidad = 'received_document' AND m.id_entidad = ? AND m.tipo_nota != ''
     ORDER BY m.id DESC
   `).all(id);
 
-  if (doc && doc.observations && doc.observations.trim()) {
+  if (doc && doc.observaciones && doc.observaciones.trim()) {
     notes.push({
       id: 0,
       entity_type: 'received_document',
       entity_id: id,
-      note_type: doc.status === 'Con novedad' ? 'Novedad' : 'Observación',
-      description: doc.observations.trim(),
-      created_by: doc.created_by || doc.received_by || '',
-      created_at: doc.created_at
+      note_type: doc.estado === 'Con novedad' ? 'Novedad' : 'Observación',
+      description: doc.observaciones.trim(),
+      created_by: doc.creado_por || doc.recibido_por || '',
+      created_at: doc.fecha_creacion
     });
   }
   res.json({ notes });
 });
 
-// RF06: Registrar observaciones o novedades (almacenadas en movements unificado)
+// RF06: Registrar observaciones o novedades (almacenadas en movimientos unificado)
 router.post('/:id/notes', (req, res) => {
   const id = Number(req.params.id);
-  const doc = db.prepare('SELECT * FROM received_documents WHERE id = ?').get(id);
+  const doc = db.prepare('SELECT * FROM documentos_recibidos WHERE id = ?').get(id);
   if (!doc) return res.status(404).json({ error: 'Documento no encontrado.' });
   const { note_type = 'Novedad', description = '', mark_with_novelty = false } = req.body || {};
   if (!description.trim()) {
@@ -123,7 +125,7 @@ router.post('/:id/notes', (req, res) => {
   const finalNoteType = validTypes.includes(note_type) ? note_type : 'Novedad';
 
   if (mark_with_novelty || finalNoteType === 'Novedad' || finalNoteType === 'Incidente') {
-    db.prepare("UPDATE received_documents SET status = 'Con novedad', updated_at = datetime('now', 'localtime') WHERE id = ?").run(id);
+    db.prepare("UPDATE documentos_recibidos SET estado = 'Con novedad', fecha_actualizacion = datetime('now', 'localtime') WHERE id = ?").run(id);
   }
 
   const movId = logMovement({
@@ -131,22 +133,22 @@ router.post('/:id/notes', (req, res) => {
     note_type: finalNoteType,
     entity_type: 'received_document',
     entity_id: id,
-    entity_code: doc.consecutive,
-    entity_title: doc.title,
-    dependency_id: doc.dependency_id,
+    entity_code: doc.consecutivo,
+    entity_title: doc.titulo,
+    dependency_id: doc.id_dependencia,
     user_id: req.user.id,
-    responsible_name: doc.delivered_by,
+    responsible_name: doc.entregado_por,
     details: description.trim(),
     user_name: req.user.full_name
   });
 
   const note = db.prepare(`
-    SELECT m.id, m.entity_type, m.entity_id, m.note_type,
-      m.details AS description,
-      COALESCE(u.full_name, m.user_name) AS created_by,
-      m.created_at
-    FROM movements m
-    LEFT JOIN users u ON u.id = m.user_id
+    SELECT m.id, m.tipo_entidad AS entity_type, m.id_entidad AS entity_id, m.tipo_nota AS note_type,
+      m.detalles AS description,
+      COALESCE(u.nombre_completo, m.nombre_usuario) AS created_by,
+      m.fecha_creacion AS created_at
+    FROM movimientos m
+    LEFT JOIN usuarios u ON u.id = m.id_usuario
     WHERE m.id = ?
   `).get(movId);
 
@@ -184,21 +186,21 @@ router.post('/', (req, res) => {
 
   const finalConsecutive = consecutive?.trim()
     ? consecutive.trim().toUpperCase()
-    : generateConsecutive('received_documents', 'ENT');
+    : generateConsecutive('documentos_recibidos', 'ENT');
   const finalReceivedBy = received_by?.trim() || req.user.full_name;
   const qty = Math.max(1, Number(quantity) || 1);
 
   const resolvedCat = classification_group === 'Contabilidad'
     ? resolveAccountingCategory(accounting_category, accounting_category_id)
-    : { accounting_category: '', accounting_category_id: null };
+    : { categoria_contable: '', id_categoria_contable: null };
 
   try {
     const r = db.prepare(`
-      INSERT INTO received_documents (
-        consecutive, received_date, delivery_date, dependency_id, document_type_id,
-        classification_group, classification_sub, accounting_category, accounting_category_id,
-        title, person_name, person_identification, delivered_by, received_by,
-        quantity, folder_id, status, observations, created_by
+      INSERT INTO documentos_recibidos (
+        consecutivo, fecha_recepcion, fecha_entrega, id_dependencia, id_tipo_documento,
+        grupo_clasificacion, subclasificacion, categoria_contable, id_categoria_contable,
+        titulo, nombre_persona, identificacion_persona, entregado_por, recibido_por,
+        cantidad, id_carpeta, estado, observaciones, creado_por
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       finalConsecutive,
@@ -208,8 +210,8 @@ router.post('/', (req, res) => {
       Number(document_type_id),
       classification_group,
       classification_sub || '',
-      resolvedCat.accounting_category,
-      resolvedCat.accounting_category_id,
+      resolvedCat.categoria_contable,
+      resolvedCat.id_categoria_contable,
       title.trim(),
       person_name.trim(),
       person_identification.trim(),
@@ -222,7 +224,7 @@ router.post('/', (req, res) => {
       req.user.full_name
     );
 
-    const created = db.prepare('SELECT * FROM received_documents WHERE id = ?').get(r.lastInsertRowid);
+    const created = db.prepare(`SELECT ${COLS.documentoRecibido()} FROM documentos_recibidos WHERE id = ?`).get(r.lastInsertRowid);
 
     logMovement({
       movement_date: received_date,
@@ -246,7 +248,7 @@ router.post('/', (req, res) => {
 
 router.put('/:id', (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM received_documents WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM documentos_recibidos WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Documento no encontrado.' });
 
   const {
@@ -274,43 +276,43 @@ router.put('/:id', (req, res) => {
     return res.status(400).json({ error: 'Complete todos los campos obligatorios.' });
   }
 
-  const nextGroup = classification_group ?? existing.classification_group;
+  const nextGroup = classification_group ?? existing.grupo_clasificacion;
   const resolvedCat = nextGroup === 'Contabilidad'
     ? (accounting_category !== undefined
         ? resolveAccountingCategory(accounting_category, null)
-        : resolveAccountingCategory(existing.accounting_category, accounting_category_id ?? existing.accounting_category_id))
-    : { accounting_category: '', accounting_category_id: null };
+        : resolveAccountingCategory(existing.categoria_contable, accounting_category_id ?? existing.id_categoria_contable))
+    : { categoria_contable: '', id_categoria_contable: null };
 
   try {
     db.prepare(`
-      UPDATE received_documents SET
-        consecutive = ?, received_date = ?, delivery_date = ?, dependency_id = ?, document_type_id = ?,
-        classification_group = ?, classification_sub = ?, accounting_category = ?, accounting_category_id = ?,
-        title = ?, person_name = ?, person_identification = ?, delivered_by = ?, received_by = ?,
-        quantity = ?, folder_id = ?, status = ?, observations = ?, updated_at = datetime('now', 'localtime')
+      UPDATE documentos_recibidos SET
+        consecutivo = ?, fecha_recepcion = ?, fecha_entrega = ?, id_dependencia = ?, id_tipo_documento = ?,
+        grupo_clasificacion = ?, subclasificacion = ?, categoria_contable = ?, id_categoria_contable = ?,
+        titulo = ?, nombre_persona = ?, identificacion_persona = ?, entregado_por = ?, recibido_por = ?,
+        cantidad = ?, id_carpeta = ?, estado = ?, observaciones = ?, fecha_actualizacion = datetime('now', 'localtime')
       WHERE id = ?
     `).run(
-      (consecutive || existing.consecutive).trim().toUpperCase(),
+      (consecutive || existing.consecutivo).trim().toUpperCase(),
       received_date,
-      delivery_date ?? existing.delivery_date,
+      delivery_date ?? existing.fecha_entrega,
       Number(dependency_id),
       Number(document_type_id),
       nextGroup,
-      classification_sub ?? existing.classification_sub,
-      resolvedCat.accounting_category,
-      resolvedCat.accounting_category_id,
+      classification_sub ?? existing.subclasificacion,
+      resolvedCat.categoria_contable,
+      resolvedCat.id_categoria_contable,
       title.trim(),
-      (person_name ?? existing.person_name).trim(),
-      (person_identification ?? existing.person_identification).trim(),
+      (person_name ?? existing.nombre_persona).trim(),
+      (person_identification ?? existing.identificacion_persona).trim(),
       delivered_by.trim(),
-      (received_by || existing.received_by).trim(),
+      (received_by || existing.recibido_por).trim(),
       Math.max(1, Number(quantity) || 1),
       folder_id ? Number(folder_id) : null,
-      status || existing.status,
-      (observations ?? existing.observations).trim(),
+      status || existing.estado,
+      (observations ?? existing.observaciones).trim(),
       id
     );
-    res.json({ document: db.prepare('SELECT * FROM received_documents WHERE id = ?').get(id) });
+    res.json({ document: db.prepare(`SELECT ${COLS.documentoRecibido()} FROM documentos_recibidos WHERE id = ?`).get(id) });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
@@ -318,7 +320,7 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    db.prepare('DELETE FROM received_documents WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM documentos_recibidos WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });

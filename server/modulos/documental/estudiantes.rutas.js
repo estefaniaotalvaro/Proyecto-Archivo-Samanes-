@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { UPLOADS_DIR, db, formatDbError, logMovement } from '../../baseDatos.js';
+import { COLS, UPLOADS_DIR, db, formatDbError, logMovement } from '../../baseDatos.js';
 import { requireAuth } from '../../autenticacion.js';
 
 const router = Router();
@@ -39,29 +39,29 @@ router.get('/', (req, res) => {
 
   if (q.trim()) {
     const like = `%${q.trim()}%`;
-    where.push('(st.full_name LIKE ? OR st.identification LIKE ? OR st.guardian_name LIKE ? OR st.observations LIKE ?)');
+    where.push('(es.nombre_completo LIKE ? OR es.identificacion LIKE ? OR es.nombre_acudiente LIKE ? OR es.observaciones LIKE ?)');
     params.push(like, like, like, like);
   }
-  if (grade) { where.push('st.grade = ?'); params.push(grade); }
-  if (status) { where.push('st.status = ?'); params.push(status); }
+  if (grade) { where.push('es.grado = ?'); params.push(grade); }
+  if (status) { where.push('es.estado = ?'); params.push(status); }
 
-  let sql = `
-    SELECT st.*,
-      f.code AS folder_code, f.name AS folder_name,
-      b.code AS box_code, s.code AS shelf_code,
-      (SELECT COUNT(*) FROM student_pdfs sp WHERE sp.student_id = st.id) AS pdf_count
-    FROM students st
-    LEFT JOIN folders f ON f.id = st.folder_id
-    LEFT JOIN boxes b ON b.id = f.box_id
-    LEFT JOIN shelves s ON s.id = b.shelf_id
+  const sql = `
+    SELECT ${COLS.estudiante('es.')},
+      c.codigo AS folder_code, c.nombre AS folder_name,
+      cj.codigo AS box_code, e.codigo AS shelf_code,
+      (SELECT COUNT(*) FROM pdfs_estudiantes pe WHERE pe.id_estudiante = es.id) AS pdf_count
+    FROM estudiantes es
+    LEFT JOIN carpetas c ON c.id = es.id_carpeta
+    LEFT JOIN cajas cj ON cj.id = c.id_caja
+    LEFT JOIN estantes e ON e.id = cj.id_estante
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY st.full_name ASC
+    ORDER BY es.nombre_completo ASC
   `;
   let students = db.prepare(sql).all(...params);
   if (has_pdf === '1') students = students.filter((s) => s.pdf_count > 0);
   if (has_pdf === '0') students = students.filter((s) => s.pdf_count === 0);
 
-  const pdfStmt = db.prepare('SELECT * FROM student_pdfs WHERE student_id = ? ORDER BY id DESC');
+  const pdfStmt = db.prepare(`SELECT ${COLS.pdfEstudiante()} FROM pdfs_estudiantes WHERE id_estudiante = ? ORDER BY id DESC`);
   students = students.map((st) => ({ ...st, pdfs: pdfStmt.all(st.id) }));
 
   res.json({ students });
@@ -70,17 +70,17 @@ router.get('/', (req, res) => {
 router.get('/:id', (req, res) => {
   const id = Number(req.params.id);
   const student = db.prepare(`
-    SELECT st.*,
-      f.code AS folder_code, f.name AS folder_name,
-      b.code AS box_code, s.code AS shelf_code, s.location_area
-    FROM students st
-    LEFT JOIN folders f ON f.id = st.folder_id
-    LEFT JOIN boxes b ON b.id = f.box_id
-    LEFT JOIN shelves s ON s.id = b.shelf_id
-    WHERE st.id = ?
+    SELECT ${COLS.estudiante('es.')},
+      c.codigo AS folder_code, c.nombre AS folder_name,
+      cj.codigo AS box_code, e.codigo AS shelf_code, e.area_ubicacion AS location_area
+    FROM estudiantes es
+    LEFT JOIN carpetas c ON c.id = es.id_carpeta
+    LEFT JOIN cajas cj ON cj.id = c.id_caja
+    LEFT JOIN estantes e ON e.id = cj.id_estante
+    WHERE es.id = ?
   `).get(id);
   if (!student) return res.status(404).json({ error: 'Estudiante no encontrado.' });
-  const pdfs = db.prepare('SELECT * FROM student_pdfs WHERE student_id = ? ORDER BY id DESC').all(id);
+  const pdfs = db.prepare(`SELECT ${COLS.pdfEstudiante()} FROM pdfs_estudiantes WHERE id_estudiante = ? ORDER BY id DESC`).all(id);
   res.json({ student: { ...student, pdfs } });
 });
 
@@ -105,9 +105,9 @@ router.post('/', (req, res) => {
 
   try {
     const r = db.prepare(`
-      INSERT INTO students (
-        full_name, id_type, identification, grade, school_year,
-        guardian_name, guardian_phone, status, folder_id, observations, created_by
+      INSERT INTO estudiantes (
+        nombre_completo, tipo_identificacion, identificacion, grado, anio_lectivo,
+        nombre_acudiente, telefono_acudiente, estado, id_carpeta, observaciones, creado_por
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       full_name.trim(),
@@ -123,7 +123,7 @@ router.post('/', (req, res) => {
       req.user.full_name
     );
 
-    const created = db.prepare('SELECT * FROM students WHERE id = ?').get(r.lastInsertRowid);
+    const created = db.prepare(`SELECT ${COLS.estudiante()} FROM estudiantes WHERE id = ?`).get(r.lastInsertRowid);
     logMovement({
       movement_type: 'Registro Estudiante',
       entity_type: 'student',
@@ -144,7 +144,7 @@ router.post('/', (req, res) => {
 // RF32: Actualizar información de un niño
 router.put('/:id', (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM estudiantes WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Estudiante no encontrado.' });
 
   const {
@@ -158,22 +158,22 @@ router.put('/:id', (req, res) => {
 
   try {
     db.prepare(`
-      UPDATE students SET
-        full_name = ?, id_type = ?, identification = ?, grade = ?, school_year = ?,
-        guardian_name = ?, guardian_phone = ?, status = ?, folder_id = ?, observations = ?,
-        updated_at = datetime('now', 'localtime')
+      UPDATE estudiantes SET
+        nombre_completo = ?, tipo_identificacion = ?, identificacion = ?, grado = ?, anio_lectivo = ?,
+        nombre_acudiente = ?, telefono_acudiente = ?, estado = ?, id_carpeta = ?, observaciones = ?,
+        fecha_actualizacion = datetime('now', 'localtime')
       WHERE id = ?
     `).run(
       full_name.trim(),
-      id_type || existing.id_type,
+      id_type || existing.tipo_identificacion,
       identification.trim(),
-      grade || existing.grade,
-      Number(school_year) || existing.school_year,
-      (guardian_name ?? existing.guardian_name).trim(),
-      (guardian_phone ?? existing.guardian_phone).trim(),
-      status || existing.status,
+      grade || existing.grado,
+      Number(school_year) || existing.anio_lectivo,
+      (guardian_name ?? existing.nombre_acudiente).trim(),
+      (guardian_phone ?? existing.telefono_acudiente).trim(),
+      status || existing.estado,
       folder_id ? Number(folder_id) : null,
-      (observations ?? existing.observations).trim(),
+      (observations ?? existing.observaciones).trim(),
       id
     );
 
@@ -184,12 +184,12 @@ router.put('/:id', (req, res) => {
       entity_code: identification.trim(),
       entity_title: full_name.trim(),
       user_id: req.user.id,
-      details: `Información del estudiante actualizada (Grado ${grade || existing.grade}, Estado ${status || existing.status}).`,
+      details: `Información del estudiante actualizada (Grado ${grade || existing.grado}, Estado ${status || existing.estado}).`,
       user_name: req.user.full_name
     });
 
-    const updated = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
-    const pdfs = db.prepare('SELECT * FROM student_pdfs WHERE student_id = ? ORDER BY id DESC').all(id);
+    const updated = db.prepare(`SELECT ${COLS.estudiante()} FROM estudiantes WHERE id = ?`).get(id);
+    const pdfs = db.prepare(`SELECT ${COLS.pdfEstudiante()} FROM pdfs_estudiantes WHERE id_estudiante = ? ORDER BY id DESC`).all(id);
     res.json({ student: { ...updated, pdfs } });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
@@ -198,11 +198,11 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   const id = Number(req.params.id);
-  const pdfs = db.prepare('SELECT stored_filename FROM student_pdfs WHERE student_id = ?').all(id);
+  const pdfs = db.prepare('SELECT nombre_archivo_guardado FROM pdfs_estudiantes WHERE id_estudiante = ?').all(id);
   try {
-    db.prepare('DELETE FROM students WHERE id = ?').run(id);
+    db.prepare('DELETE FROM estudiantes WHERE id = ?').run(id);
     for (const p of pdfs) {
-      const fp = path.join(UPLOADS_DIR, p.stored_filename);
+      const fp = path.join(UPLOADS_DIR, p.nombre_archivo_guardado);
       if (fs.existsSync(fp)) fs.unlinkSync(fp);
     }
     res.json({ ok: true });
@@ -214,7 +214,7 @@ router.delete('/:id', (req, res) => {
 // RF34: Cargar PDF de vida estudiantil
 router.post('/:id/pdfs', (req, res) => {
   const id = Number(req.params.id);
-  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+  const student = db.prepare('SELECT * FROM estudiantes WHERE id = ?').get(id);
   if (!student) return res.status(404).json({ error: 'Estudiante no encontrado.' });
 
   uploadPdf.single('file')(req, res, (err) => {
@@ -225,7 +225,7 @@ router.post('/:id/pdfs', (req, res) => {
       return res.status(400).json({ error: 'Debe seleccionar un archivo PDF para cargar.' });
     }
 
-    // Verify PDF header magic bytes (%PDF-)
+    // Verificar encabezado mágico PDF (%PDF-)
     const filePath = path.join(UPLOADS_DIR, req.file.filename);
     try {
       const fd = fs.openSync(filePath, 'r');
@@ -241,12 +241,12 @@ router.post('/:id/pdfs', (req, res) => {
       return res.status(400).json({ error: 'No se pudo validar el archivo PDF cargado.' });
     }
 
-    const title = (req.body?.title || '').trim() || `Vida estudiantil – ${student.full_name}`;
+    const title = (req.body?.title || '').trim() || `Vida estudiantil – ${student.nombre_completo}`;
     const notes = (req.body?.notes || '').trim();
 
     const r = db.prepare(`
-      INSERT INTO student_pdfs (
-        student_id, title, original_filename, stored_filename, file_size, notes, uploaded_by
+      INSERT INTO pdfs_estudiantes (
+        id_estudiante, titulo, nombre_archivo_original, nombre_archivo_guardado, tamano_archivo, observaciones, cargado_por
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
@@ -258,13 +258,13 @@ router.post('/:id/pdfs', (req, res) => {
       req.user.full_name
     );
 
-    const created = db.prepare('SELECT * FROM student_pdfs WHERE id = ?').get(r.lastInsertRowid);
+    const created = db.prepare(`SELECT ${COLS.pdfEstudiante()} FROM pdfs_estudiantes WHERE id = ?`).get(r.lastInsertRowid);
     logMovement({
       movement_type: 'Carga PDF',
       entity_type: 'student',
       entity_id: id,
-      entity_code: student.identification,
-      entity_title: student.full_name,
+      entity_code: student.identificacion,
+      entity_title: student.nombre_completo,
       user_id: req.user.id,
       details: `PDF de vida estudiantil cargado: "${title}" (${req.file.originalname}).`,
       user_name: req.user.full_name
@@ -277,14 +277,14 @@ router.post('/:id/pdfs', (req, res) => {
 // RF35: Consultar / visualizar / descargar PDF de vida estudiantil
 router.get('/pdfs/:pdfId/view', (req, res) => {
   const pdfId = Number(req.params.pdfId);
-  const pdf = db.prepare('SELECT * FROM student_pdfs WHERE id = ?').get(pdfId);
+  const pdf = db.prepare('SELECT * FROM pdfs_estudiantes WHERE id = ?').get(pdfId);
   if (!pdf) return res.status(404).json({ error: 'PDF no encontrado.' });
-  const filePath = path.join(UPLOADS_DIR, pdf.stored_filename);
+  const filePath = path.join(UPLOADS_DIR, pdf.nombre_archivo_guardado);
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'El archivo físico PDF no se encontró en el servidor.' });
   }
   const disposition = req.query.download === '1' ? 'attachment' : 'inline';
-  const safeName = pdf.original_filename.replace(/["\r\n]/g, '');
+  const safeName = pdf.nombre_archivo_original.replace(/["\r\n]/g, '');
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
   fs.createReadStream(filePath).pipe(res);
@@ -292,10 +292,10 @@ router.get('/pdfs/:pdfId/view', (req, res) => {
 
 router.delete('/pdfs/:pdfId', (req, res) => {
   const pdfId = Number(req.params.pdfId);
-  const pdf = db.prepare('SELECT * FROM student_pdfs WHERE id = ?').get(pdfId);
+  const pdf = db.prepare('SELECT * FROM pdfs_estudiantes WHERE id = ?').get(pdfId);
   if (!pdf) return res.status(404).json({ error: 'PDF no encontrado.' });
-  const filePath = path.join(UPLOADS_DIR, pdf.stored_filename);
-  db.prepare('DELETE FROM student_pdfs WHERE id = ?').run(pdfId);
+  const filePath = path.join(UPLOADS_DIR, pdf.nombre_archivo_guardado);
+  db.prepare('DELETE FROM pdfs_estudiantes WHERE id = ?').run(pdfId);
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   res.json({ ok: true });
 });

@@ -1,18 +1,18 @@
 import { Router } from 'express';
-import { db, formatDbError, logMovement } from '../../baseDatos.js';
+import { COLS, db, formatDbError, logMovement } from '../../baseDatos.js';
 import { requireAuth } from '../../autenticacion.js';
 
 const router = Router();
 router.use(requireAuth);
 
-// Shelves (Estantes - RF12, RF30)
+// Estantes (RF12, RF30)
 router.get('/shelves', (_req, res) => {
   const shelves = db.prepare(`
-    SELECT s.*,
-      (SELECT COUNT(*) FROM boxes b WHERE b.shelf_id = s.id) AS box_count,
-      (SELECT COUNT(*) FROM folders f JOIN boxes b ON b.id = f.box_id WHERE b.shelf_id = s.id) AS folder_count
-    FROM shelves s
-    ORDER BY s.code ASC
+    SELECT ${COLS.estante('e.')},
+      (SELECT COUNT(*) FROM cajas cj WHERE cj.id_estante = e.id) AS box_count,
+      (SELECT COUNT(*) FROM carpetas c JOIN cajas cj ON cj.id = c.id_caja WHERE cj.id_estante = e.id) AS folder_count
+    FROM estantes e
+    ORDER BY e.codigo ASC
   `).all();
   res.json({ shelves });
 });
@@ -28,9 +28,9 @@ router.post('/shelves', (req, res) => {
   }
   try {
     const r = db.prepare(
-      'INSERT INTO shelves (code, name, location_area, levels, notes) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO estantes (codigo, nombre, area_ubicacion, niveles, observaciones) VALUES (?, ?, ?, ?, ?)'
     ).run(code.trim().toUpperCase(), name.trim(), location_area.trim(), levelsNum, notes.trim());
-    const shelf = db.prepare('SELECT * FROM shelves WHERE id = ?').get(r.lastInsertRowid);
+    const shelf = db.prepare(`SELECT ${COLS.estante()} FROM estantes WHERE id = ?`).get(r.lastInsertRowid);
     logMovement({
       movement_type: 'Ubicación',
       entity_type: 'shelf',
@@ -49,28 +49,28 @@ router.post('/shelves', (req, res) => {
 
 router.put('/shelves/:id', (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM shelves WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM estantes WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Estante no encontrado.' });
   const { code, name, location_area, levels, notes } = req.body || {};
   if (!code?.trim() || !name?.trim()) {
     return res.status(400).json({ error: 'Código y nombre del estante son obligatorios.' });
   }
-  const levelsNum = Number(levels ?? existing.levels);
+  const levelsNum = Number(levels ?? existing.niveles);
   if (!Number.isInteger(levelsNum) || levelsNum < 1 || levelsNum > 50) {
     return res.status(400).json({ error: 'La cantidad de niveles debe estar entre 1 y 50.' });
   }
   try {
     db.prepare(
-      'UPDATE shelves SET code = ?, name = ?, location_area = ?, levels = ?, notes = ? WHERE id = ?'
+      'UPDATE estantes SET codigo = ?, nombre = ?, area_ubicacion = ?, niveles = ?, observaciones = ? WHERE id = ?'
     ).run(
       code.trim().toUpperCase(),
       name.trim(),
-      (location_area ?? existing.location_area).trim(),
+      (location_area ?? existing.area_ubicacion).trim(),
       levelsNum,
-      (notes ?? existing.notes).trim(),
+      (notes ?? existing.observaciones).trim(),
       id
     );
-    res.json({ shelf: db.prepare('SELECT * FROM shelves WHERE id = ?').get(id) });
+    res.json({ shelf: db.prepare(`SELECT ${COLS.estante()} FROM estantes WHERE id = ?`).get(id) });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
@@ -78,28 +78,28 @@ router.put('/shelves/:id', (req, res) => {
 
 router.delete('/shelves/:id', (req, res) => {
   try {
-    db.prepare('DELETE FROM shelves WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM estantes WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
 });
 
-// Boxes (Cajas - RF11, RF12, RF30)
+// Cajas (RF11, RF12, RF30)
 router.get('/boxes', (req, res) => {
   const shelfId = req.query.shelf_id ? Number(req.query.shelf_id) : null;
   let sql = `
-    SELECT b.*, s.code AS shelf_code, s.name AS shelf_name, s.location_area,
-      (SELECT COUNT(*) FROM folders f WHERE f.box_id = b.id) AS folder_count
-    FROM boxes b
-    JOIN shelves s ON s.id = b.shelf_id
+    SELECT ${COLS.caja('cj.')}, e.codigo AS shelf_code, e.nombre AS shelf_name, e.area_ubicacion AS location_area,
+      (SELECT COUNT(*) FROM carpetas c WHERE c.id_caja = cj.id) AS folder_count
+    FROM cajas cj
+    JOIN estantes e ON e.id = cj.id_estante
   `;
   const params = [];
   if (shelfId) {
-    sql += ' WHERE b.shelf_id = ?';
+    sql += ' WHERE cj.id_estante = ?';
     params.push(shelfId);
   }
-  sql += ' ORDER BY s.code ASC, b.code ASC';
+  sql += ' ORDER BY e.codigo ASC, cj.codigo ASC';
   const boxes = db.prepare(sql).all(...params);
   res.json({ boxes });
 });
@@ -115,11 +115,11 @@ router.post('/boxes', (req, res) => {
   }
   try {
     const r = db.prepare(
-      'INSERT INTO boxes (code, shelf_id, level_label, max_folders, description) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO cajas (codigo, id_estante, etiqueta_nivel, maximo_carpetas, descripcion) VALUES (?, ?, ?, ?, ?)'
     ).run(code.trim().toUpperCase(), Number(shelf_id), level_label.trim(), maxNum, description.trim());
     const box = db.prepare(`
-      SELECT b.*, s.code AS shelf_code, s.name AS shelf_name
-      FROM boxes b JOIN shelves s ON s.id = b.shelf_id WHERE b.id = ?
+      SELECT ${COLS.caja('cj.')}, e.codigo AS shelf_code, e.nombre AS shelf_name
+      FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?
     `).get(r.lastInsertRowid);
     logMovement({
       movement_type: 'Ubicación',
@@ -139,14 +139,14 @@ router.post('/boxes', (req, res) => {
 
 router.put('/boxes/:id', (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM boxes WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM cajas WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Caja no encontrada.' });
   const { code, shelf_id, level_label, max_folders, description } = req.body || {};
   if (!code?.trim() || !shelf_id) {
     return res.status(400).json({ error: 'Código y estante son obligatorios.' });
   }
-  const maxNum = Number(max_folders ?? existing.max_folders);
-  const currentCount = db.prepare('SELECT COUNT(*) AS c FROM folders WHERE box_id = ?').get(id).c;
+  const maxNum = Number(max_folders ?? existing.maximo_carpetas);
+  const currentCount = db.prepare('SELECT COUNT(*) AS c FROM carpetas WHERE id_caja = ?').get(id).c;
   if (!Number.isInteger(maxNum) || maxNum < currentCount) {
     return res.status(400).json({
       error: `La capacidad máxima (${maxNum}) no puede ser menor que las carpetas actualmente almacenadas en la caja (${currentCount}).`
@@ -154,16 +154,16 @@ router.put('/boxes/:id', (req, res) => {
   }
   try {
     db.prepare(
-      'UPDATE boxes SET code = ?, shelf_id = ?, level_label = ?, max_folders = ?, description = ? WHERE id = ?'
+      'UPDATE cajas SET codigo = ?, id_estante = ?, etiqueta_nivel = ?, maximo_carpetas = ?, descripcion = ? WHERE id = ?'
     ).run(
       code.trim().toUpperCase(),
       Number(shelf_id),
-      (level_label ?? existing.level_label).trim(),
+      (level_label ?? existing.etiqueta_nivel).trim(),
       maxNum,
-      (description ?? existing.description).trim(),
+      (description ?? existing.descripcion).trim(),
       id
     );
-    res.json({ box: db.prepare('SELECT * FROM boxes WHERE id = ?').get(id) });
+    res.json({ box: db.prepare(`SELECT ${COLS.caja()} FROM cajas WHERE id = ?`).get(id) });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
@@ -171,26 +171,26 @@ router.put('/boxes/:id', (req, res) => {
 
 router.delete('/boxes/:id', (req, res) => {
   try {
-    db.prepare('DELETE FROM boxes WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM cajas WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
 });
 
-// Hierarchical tree: Estante -> Caja -> Carpetas (RF30)
+// Árbol jerárquico: Estante -> Caja -> Carpetas (RF30)
 router.get('/hierarchy', (_req, res) => {
-  const shelves = db.prepare('SELECT * FROM shelves ORDER BY code ASC').all();
-  const boxes = db.prepare('SELECT * FROM boxes ORDER BY code ASC').all();
+  const shelves = db.prepare(`SELECT ${COLS.estante()} FROM estantes ORDER BY codigo ASC`).all();
+  const boxes = db.prepare(`SELECT ${COLS.caja()} FROM cajas ORDER BY codigo ASC`).all();
   const folders = db.prepare(`
-    SELECT f.*, d.name AS dependency_name, dt.name AS document_type_name,
-      COALESCE(NULLIF(f.accounting_category, ''), ac.code, '') AS accounting_category_code,
-      (SELECT COUNT(*) FROM expedientes e WHERE e.folder_id = f.id) AS expediente_count
-    FROM folders f
-    JOIN dependencies d ON d.id = f.dependency_id
-    JOIN document_types dt ON dt.id = f.document_type_id
-    LEFT JOIN document_types ac ON ac.id = f.accounting_category_id
-    ORDER BY f.code ASC
+    SELECT ${COLS.carpeta('c.')}, d.nombre AS dependency_name, td.nombre AS document_type_name,
+      COALESCE(NULLIF(c.categoria_contable, ''), cc.codigo, '') AS accounting_category_code,
+      (SELECT COUNT(*) FROM expedientes ex WHERE ex.id_carpeta = c.id) AS expediente_count
+    FROM carpetas c
+    JOIN dependencias d ON d.id = c.id_dependencia
+    JOIN tipos_documentales td ON td.id = c.id_tipo_documento
+    LEFT JOIN tipos_documentales cc ON cc.id = c.id_categoria_contable
+    ORDER BY c.codigo ASC
   `).all();
 
   const foldersByBox = new Map();

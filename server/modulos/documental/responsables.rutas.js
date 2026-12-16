@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, formatDbError } from '../../baseDatos.js';
+import { COLS, db, formatDbError } from '../../baseDatos.js';
 import { requireAuth } from '../../autenticacion.js';
 
 const router = Router();
@@ -13,20 +13,20 @@ router.get('/', (req, res) => {
 
   if (q.trim()) {
     const like = `%${q.trim()}%`;
-    where.push('(br.full_name LIKE ? OR br.identification LIKE ? OR br.role_position LIKE ? OR br.email LIKE ? OR br.phone LIKE ?)');
+    where.push('(rp.nombre_completo LIKE ? OR rp.identificacion LIKE ? OR rp.cargo LIKE ? OR rp.correo_electronico LIKE ? OR rp.telefono LIKE ?)');
     params.push(like, like, like, like, like);
   }
-  if (dependency_id) { where.push('br.dependency_id = ?'); params.push(Number(dependency_id)); }
-  if (active === '1' || active === '0') { where.push('br.active = ?'); params.push(Number(active)); }
+  if (dependency_id) { where.push('rp.id_dependencia = ?'); params.push(Number(dependency_id)); }
+  if (active === '1' || active === '0') { where.push('rp.activo = ?'); params.push(Number(active)); }
 
   const sql = `
-    SELECT br.*, d.name AS dependency_name,
-      (SELECT COUNT(*) FROM loans l WHERE l.borrower_id = br.id) AS total_loans,
-      (SELECT COUNT(*) FROM loans l WHERE l.borrower_id = br.id AND l.status IN ('Solicitado', 'En préstamo')) AS active_loans
-    FROM borrowers br
-    LEFT JOIN dependencies d ON d.id = br.dependency_id
+    SELECT ${COLS.responsable('rp.')}, d.nombre AS dependency_name,
+      (SELECT COUNT(*) FROM prestamos p WHERE p.id_responsable = rp.id) AS total_loans,
+      (SELECT COUNT(*) FROM prestamos p WHERE p.id_responsable = rp.id AND p.estado IN ('Solicitado', 'En préstamo')) AS active_loans
+    FROM responsables_prestamo rp
+    LEFT JOIN dependencias d ON d.id = rp.id_dependencia
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY br.full_name ASC
+    ORDER BY rp.nombre_completo ASC
   `;
   res.json({ borrowers: db.prepare(sql).all(...params) });
 });
@@ -34,19 +34,19 @@ router.get('/', (req, res) => {
 router.get('/:id', (req, res) => {
   const id = Number(req.params.id);
   const borrower = db.prepare(`
-    SELECT br.*, d.name AS dependency_name
-    FROM borrowers br
-    LEFT JOIN dependencies d ON d.id = br.dependency_id
-    WHERE br.id = ?
+    SELECT ${COLS.responsable('rp.')}, d.nombre AS dependency_name
+    FROM responsables_prestamo rp
+    LEFT JOIN dependencias d ON d.id = rp.id_dependencia
+    WHERE rp.id = ?
   `).get(id);
   if (!borrower) return res.status(404).json({ error: 'Responsable no encontrado.' });
 
   const loans = db.prepare(`
-    SELECT l.*,
-      (SELECT COUNT(*) FROM loan_items li WHERE li.loan_id = l.id) AS items_count
-    FROM loans l
-    WHERE l.borrower_id = ?
-    ORDER BY l.id DESC
+    SELECT ${COLS.prestamo('p.')},
+      (SELECT COUNT(*) FROM elementos_prestamo ep WHERE ep.id_prestamo = p.id) AS items_count
+    FROM prestamos p
+    WHERE p.id_responsable = ?
+    ORDER BY p.id DESC
   `).all(id);
 
   res.json({ borrower, loans });
@@ -73,7 +73,7 @@ router.post('/', (req, res) => {
 
   try {
     const r = db.prepare(`
-      INSERT INTO borrowers (full_name, identification, role_position, dependency_id, phone, email, notes)
+      INSERT INTO responsables_prestamo (nombre_completo, identificacion, cargo, id_dependencia, telefono, correo_electronico, observaciones)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       full_name.trim(),
@@ -84,7 +84,7 @@ router.post('/', (req, res) => {
       email.trim(),
       notes.trim()
     );
-    res.status(201).json({ borrower: db.prepare('SELECT * FROM borrowers WHERE id = ?').get(r.lastInsertRowid) });
+    res.status(201).json({ borrower: db.prepare(`SELECT ${COLS.responsable()} FROM responsables_prestamo WHERE id = ?`).get(r.lastInsertRowid) });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
@@ -92,7 +92,7 @@ router.post('/', (req, res) => {
 
 router.put('/:id', (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM borrowers WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM responsables_prestamo WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Responsable no encontrado.' });
 
   const { full_name, identification, role_position, dependency_id, phone, email, active, notes } = req.body || {};
@@ -105,22 +105,22 @@ router.put('/:id', (req, res) => {
 
   try {
     db.prepare(`
-      UPDATE borrowers SET
-        full_name = ?, identification = ?, role_position = ?, dependency_id = ?,
-        phone = ?, email = ?, active = ?, notes = ?, updated_at = datetime('now', 'localtime')
+      UPDATE responsables_prestamo SET
+        nombre_completo = ?, identificacion = ?, cargo = ?, id_dependencia = ?,
+        telefono = ?, correo_electronico = ?, activo = ?, observaciones = ?, fecha_actualizacion = datetime('now', 'localtime')
       WHERE id = ?
     `).run(
       full_name.trim(),
       identification.trim(),
-      (role_position ?? existing.role_position).trim(),
+      (role_position ?? existing.cargo).trim(),
       dependency_id ? Number(dependency_id) : null,
-      (phone ?? existing.phone).trim(),
-      (email ?? existing.email).trim(),
-      typeof active === 'boolean' ? (active ? 1 : 0) : existing.active,
-      (notes ?? existing.notes).trim(),
+      (phone ?? existing.telefono).trim(),
+      (email ?? existing.correo_electronico).trim(),
+      typeof active === 'boolean' ? (active ? 1 : 0) : existing.activo,
+      (notes ?? existing.observaciones).trim(),
       id
     );
-    res.json({ borrower: db.prepare('SELECT * FROM borrowers WHERE id = ?').get(id) });
+    res.json({ borrower: db.prepare(`SELECT ${COLS.responsable()} FROM responsables_prestamo WHERE id = ?`).get(id) });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
   }
@@ -128,7 +128,7 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    db.prepare('DELETE FROM borrowers WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM responsables_prestamo WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });

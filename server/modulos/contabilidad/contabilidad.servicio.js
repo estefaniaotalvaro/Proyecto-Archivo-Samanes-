@@ -1,14 +1,14 @@
-import { db, generateConsecutive, logMovement, resolveAccountingCategory, withTransaction } from '../../baseDatos.js';
+import { COLS, db, generateConsecutive, logMovement, resolveAccountingCategory, withTransaction } from '../../baseDatos.js';
 
 export function listAccountingUnits() {
-  const units = db.prepare('SELECT * FROM accounting_units ORDER BY id ASC').all();
+  const units = db.prepare(`SELECT ${COLS.unidadContable()} FROM unidades_contables ORDER BY id ASC`).all();
   return units.map((u) => ({
     ...u,
     documents_count: db.prepare(
-      "SELECT COUNT(*) AS c FROM received_documents WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
+      "SELECT COUNT(*) AS c FROM documentos_recibidos WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
     ).get(u.name).c,
     folders_count: db.prepare(
-      "SELECT COUNT(*) AS c FROM folders WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
+      "SELECT COUNT(*) AS c FROM carpetas WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
     ).get(u.name).c
   }));
 }
@@ -18,85 +18,85 @@ export function createAccountingUnit({ name, description = '' }) {
   if (!cleanName) {
     throw Object.assign(new Error('El nombre de la unidad contable es obligatorio.'), { statusCode: 400 });
   }
-  const dup = db.prepare('SELECT id FROM accounting_units WHERE LOWER(name) = LOWER(?)').get(cleanName);
+  const dup = db.prepare('SELECT id FROM unidades_contables WHERE LOWER(nombre) = LOWER(?)').get(cleanName);
   if (dup) {
     throw Object.assign(new Error(`Ya existe una unidad contable llamada "${cleanName}".`), { statusCode: 400 });
   }
-  const r = db.prepare('INSERT INTO accounting_units (name, description) VALUES (?, ?)').run(cleanName, description.trim());
-  const created = db.prepare('SELECT * FROM accounting_units WHERE id = ?').get(r.lastInsertRowid);
+  const r = db.prepare('INSERT INTO unidades_contables (nombre, descripcion) VALUES (?, ?)').run(cleanName, description.trim());
+  const created = db.prepare(`SELECT ${COLS.unidadContable()} FROM unidades_contables WHERE id = ?`).get(r.lastInsertRowid);
   return { ...created, documents_count: 0, folders_count: 0 };
 }
 
 export function updateAccountingUnit(id, { name, description, active }) {
-  const existing = db.prepare('SELECT * FROM accounting_units WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM unidades_contables WHERE id = ?').get(id);
   if (!existing) return null;
 
-  const cleanName = (name ?? existing.name).trim();
+  const cleanName = (name ?? existing.nombre).trim();
   if (!cleanName) {
     throw Object.assign(new Error('El nombre de la unidad contable es obligatorio.'), { statusCode: 400 });
   }
-  const dup = db.prepare('SELECT id FROM accounting_units WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, id);
+  const dup = db.prepare('SELECT id FROM unidades_contables WHERE LOWER(nombre) = LOWER(?) AND id != ?').get(cleanName, id);
   if (dup) {
     throw Object.assign(new Error(`Ya existe otra unidad contable llamada "${cleanName}".`), { statusCode: 400 });
   }
 
   withTransaction(() => {
-    db.prepare('UPDATE accounting_units SET name = ?, description = ?, active = ? WHERE id = ?').run(
+    db.prepare('UPDATE unidades_contables SET nombre = ?, descripcion = ?, activo = ? WHERE id = ?').run(
       cleanName,
-      (description ?? existing.description).trim(),
-      typeof active === 'boolean' ? (active ? 1 : 0) : existing.active,
+      (description ?? existing.descripcion).trim(),
+      typeof active === 'boolean' ? (active ? 1 : 0) : existing.activo,
       id
     );
-    if (cleanName !== existing.name) {
+    if (cleanName !== existing.nombre) {
       db.prepare(
-        "UPDATE received_documents SET classification_sub = ?, updated_at = datetime('now', 'localtime') WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
-      ).run(cleanName, existing.name);
+        "UPDATE documentos_recibidos SET subclasificacion = ?, fecha_actualizacion = datetime('now', 'localtime') WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
+      ).run(cleanName, existing.nombre);
       db.prepare(
-        "UPDATE folders SET classification_sub = ?, updated_at = datetime('now', 'localtime') WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
-      ).run(cleanName, existing.name);
+        "UPDATE carpetas SET subclasificacion = ?, fecha_actualizacion = datetime('now', 'localtime') WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
+      ).run(cleanName, existing.nombre);
     }
   });
 
-  const updated = db.prepare('SELECT * FROM accounting_units WHERE id = ?').get(id);
+  const updated = db.prepare(`SELECT ${COLS.unidadContable()} FROM unidades_contables WHERE id = ?`).get(id);
   return {
     ...updated,
     documents_count: db.prepare(
-      "SELECT COUNT(*) AS c FROM received_documents WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
+      "SELECT COUNT(*) AS c FROM documentos_recibidos WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
     ).get(updated.name).c,
     folders_count: db.prepare(
-      "SELECT COUNT(*) AS c FROM folders WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
+      "SELECT COUNT(*) AS c FROM carpetas WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
     ).get(updated.name).c
   };
 }
 
 export function deleteAccountingUnit(id) {
-  const existing = db.prepare('SELECT * FROM accounting_units WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM unidades_contables WHERE id = ?').get(id);
   if (!existing) return false;
   const docsCount = db.prepare(
-    "SELECT COUNT(*) AS c FROM received_documents WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
-  ).get(existing.name).c;
+    "SELECT COUNT(*) AS c FROM documentos_recibidos WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
+  ).get(existing.nombre).c;
   const foldersCount = db.prepare(
-    "SELECT COUNT(*) AS c FROM folders WHERE classification_group = 'Contabilidad' AND classification_sub = ?"
-  ).get(existing.name).c;
+    "SELECT COUNT(*) AS c FROM carpetas WHERE grupo_clasificacion = 'Contabilidad' AND subclasificacion = ?"
+  ).get(existing.nombre).c;
   if (docsCount > 0 || foldersCount > 0) {
     throw Object.assign(
-      new Error(`No se puede eliminar "${existing.name}" porque tiene ${docsCount} documento(s) y ${foldersCount} carpeta(s) asociados.`),
+      new Error(`No se puede eliminar "${existing.nombre}" porque tiene ${docsCount} documento(s) y ${foldersCount} carpeta(s) asociados.`),
       { statusCode: 400 }
     );
   }
-  db.prepare('DELETE FROM accounting_units WHERE id = ?').run(id);
+  db.prepare('DELETE FROM unidades_contables WHERE id = ?').run(id);
   return true;
 }
 
 export function getAccountingSummary() {
   const docsCount = db.prepare(
-    "SELECT COUNT(*) AS c FROM received_documents WHERE classification_group = 'Contabilidad'"
+    "SELECT COUNT(*) AS c FROM documentos_recibidos WHERE grupo_clasificacion = 'Contabilidad'"
   ).get().c;
   const foldersCount = db.prepare(
-    "SELECT COUNT(*) AS c FROM folders WHERE classification_group = 'Contabilidad'"
+    "SELECT COUNT(*) AS c FROM carpetas WHERE grupo_clasificacion = 'Contabilidad'"
   ).get().c;
   const docsWithNovelty = db.prepare(
-    "SELECT COUNT(*) AS c FROM received_documents WHERE classification_group = 'Contabilidad' AND status = 'Con novedad'"
+    "SELECT COUNT(*) AS c FROM documentos_recibidos WHERE grupo_clasificacion = 'Contabilidad' AND estado = 'Con novedad'"
   ).get().c;
 
   const units = listAccountingUnits();
@@ -123,18 +123,17 @@ export function getAccountingSummary() {
 }
 
 export function listAccountingCategoriesSummary() {
-  // Combine predefined reference categories with any custom free-text categories entered by users
   const map = new Map();
 
   const refRows = db.prepare(
-    "SELECT id, code, name, description, active FROM document_types WHERE category_type = 'accounting' ORDER BY code ASC"
+    "SELECT id, codigo, nombre, descripcion, activo FROM tipos_documentales WHERE tipo_categoria = 'contable' ORDER BY codigo ASC"
   ).all();
   for (const r of refRows) {
-    map.set(r.code.toLowerCase(), {
+    map.set(r.codigo.toLowerCase(), {
       id: r.id,
-      code: r.code,
-      name: r.name,
-      description: r.description,
+      code: r.codigo,
+      name: r.nombre,
+      description: r.descripcion,
       is_reference: true,
       docs_count: 0,
       folders_count: 0
@@ -142,11 +141,11 @@ export function listAccountingCategoriesSummary() {
   }
 
   const docCats = db.prepare(`
-    SELECT COALESCE(NULLIF(TRIM(rd.accounting_category), ''), ac.code, '') AS cat_code, COUNT(*) AS c
-    FROM received_documents rd
-    LEFT JOIN document_types ac ON ac.id = rd.accounting_category_id
-    WHERE rd.classification_group = 'Contabilidad'
-      AND COALESCE(NULLIF(TRIM(rd.accounting_category), ''), ac.code, '') != ''
+    SELECT COALESCE(NULLIF(TRIM(dr.categoria_contable), ''), cc.codigo, '') AS cat_code, COUNT(*) AS c
+    FROM documentos_recibidos dr
+    LEFT JOIN tipos_documentales cc ON cc.id = dr.id_categoria_contable
+    WHERE dr.grupo_clasificacion = 'Contabilidad'
+      AND COALESCE(NULLIF(TRIM(dr.categoria_contable), ''), cc.codigo, '') != ''
     GROUP BY LOWER(cat_code)
   `).all();
 
@@ -167,11 +166,11 @@ export function listAccountingCategoriesSummary() {
   }
 
   const folderCats = db.prepare(`
-    SELECT COALESCE(NULLIF(TRIM(f.accounting_category), ''), ac.code, '') AS cat_code, COUNT(*) AS c
-    FROM folders f
-    LEFT JOIN document_types ac ON ac.id = f.accounting_category_id
-    WHERE f.classification_group = 'Contabilidad'
-      AND COALESCE(NULLIF(TRIM(f.accounting_category), ''), ac.code, '') != ''
+    SELECT COALESCE(NULLIF(TRIM(c.categoria_contable), ''), cc.codigo, '') AS cat_code, COUNT(*) AS c
+    FROM carpetas c
+    LEFT JOIN tipos_documentales cc ON cc.id = c.id_categoria_contable
+    WHERE c.grupo_clasificacion = 'Contabilidad'
+      AND COALESCE(NULLIF(TRIM(c.categoria_contable), ''), cc.codigo, '') != ''
     GROUP BY LOWER(cat_code)
   `).all();
 
@@ -205,65 +204,65 @@ export function listAccountingDocuments(filters = {}) {
     to_date = ''
   } = filters;
 
-  const where = ["rd.classification_group = 'Contabilidad'"];
+  const where = ["dr.grupo_clasificacion = 'Contabilidad'"];
   const params = [];
 
   if (q.trim()) {
     const like = `%${q.trim()}%`;
     where.push(`(
-      rd.consecutive LIKE ? OR rd.title LIKE ? OR rd.delivered_by LIKE ?
-      OR rd.received_by LIKE ? OR rd.person_name LIKE ? OR rd.person_identification LIKE ?
-      OR rd.observations LIKE ? OR rd.accounting_category LIKE ? OR ac.code LIKE ?
+      dr.consecutivo LIKE ? OR dr.titulo LIKE ? OR dr.entregado_por LIKE ?
+      OR dr.recibido_por LIKE ? OR dr.nombre_persona LIKE ? OR dr.identificacion_persona LIKE ?
+      OR dr.observaciones LIKE ? OR dr.categoria_contable LIKE ? OR cc.codigo LIKE ?
     )`);
     params.push(like, like, like, like, like, like, like, like, like);
   }
   if (classification_sub) {
-    where.push('rd.classification_sub = ?');
+    where.push('dr.subclasificacion = ?');
     params.push(classification_sub);
   }
   if (accounting_category.trim()) {
     const likeCat = `%${accounting_category.trim()}%`;
-    where.push("(COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') LIKE ?)");
+    where.push("(COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') LIKE ?)");
     params.push(likeCat);
   }
   if (document_type_id) {
-    where.push('rd.document_type_id = ?');
+    where.push('dr.id_tipo_documento = ?');
     params.push(Number(document_type_id));
   }
   if (status) {
-    where.push('rd.status = ?');
+    where.push('dr.estado = ?');
     params.push(status);
   }
   if (from_date) {
-    where.push('rd.received_date >= ?');
+    where.push('dr.fecha_recepcion >= ?');
     params.push(from_date);
   }
   if (to_date) {
-    where.push('rd.received_date <= ?');
+    where.push('dr.fecha_recepcion <= ?');
     params.push(to_date);
   }
 
   return db.prepare(`
-    SELECT rd.*,
-      d.name AS dependency_name,
-      dt.name AS document_type_name,
-      COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') AS accounting_category_code,
-      COALESCE(ac.name, NULLIF(rd.accounting_category, ''), '') AS accounting_category_name,
-      f.code AS folder_code, f.name AS folder_name,
-      b.code AS box_code, s.code AS shelf_code,
+    SELECT ${COLS.documentoRecibido('dr.')},
+      d.nombre AS dependency_name,
+      td.nombre AS document_type_name,
+      COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') AS accounting_category_code,
+      COALESCE(cc.nombre, NULLIF(dr.categoria_contable, ''), '') AS accounting_category_name,
+      c.codigo AS folder_code, c.nombre AS folder_name,
+      cj.codigo AS box_code, e.codigo AS shelf_code,
       (
-        (SELECT COUNT(*) FROM movements m WHERE m.entity_type = 'received_document' AND m.entity_id = rd.id AND m.note_type != '')
-        + CASE WHEN TRIM(rd.observations) != '' THEN 1 ELSE 0 END
+        (SELECT COUNT(*) FROM movimientos m WHERE m.tipo_entidad = 'received_document' AND m.id_entidad = dr.id AND m.tipo_nota != '')
+        + CASE WHEN TRIM(dr.observaciones) != '' THEN 1 ELSE 0 END
       ) AS notes_count
-    FROM received_documents rd
-    JOIN dependencies d ON d.id = rd.dependency_id
-    JOIN document_types dt ON dt.id = rd.document_type_id
-    LEFT JOIN document_types ac ON ac.id = rd.accounting_category_id
-    LEFT JOIN folders f ON f.id = rd.folder_id
-    LEFT JOIN boxes b ON b.id = f.box_id
-    LEFT JOIN shelves s ON s.id = b.shelf_id
+    FROM documentos_recibidos dr
+    JOIN dependencias d ON d.id = dr.id_dependencia
+    JOIN tipos_documentales td ON td.id = dr.id_tipo_documento
+    LEFT JOIN tipos_documentales cc ON cc.id = dr.id_categoria_contable
+    LEFT JOIN carpetas c ON c.id = dr.id_carpeta
+    LEFT JOIN cajas cj ON cj.id = c.id_caja
+    LEFT JOIN estantes e ON e.id = cj.id_estante
     WHERE ${where.join(' AND ')}
-    ORDER BY rd.received_date DESC, rd.id DESC
+    ORDER BY dr.fecha_recepcion DESC, dr.id DESC
   `).all(...params);
 }
 
@@ -290,17 +289,17 @@ export function createAccountingDocument(payload, user) {
 
   const finalConsecutive = consecutive?.trim()
     ? consecutive.trim().toUpperCase()
-    : generateConsecutive('received_documents', 'ENT');
+    : generateConsecutive('documentos_recibidos', 'ENT');
   const finalReceivedBy = received_by?.trim() || user.full_name;
   const qty = Math.max(1, Number(quantity) || 1);
   const resolvedCat = resolveAccountingCategory(accounting_category, accounting_category_id);
 
   const r = db.prepare(`
-    INSERT INTO received_documents (
-      consecutive, received_date, delivery_date, dependency_id, document_type_id,
-      classification_group, classification_sub, accounting_category, accounting_category_id,
-      title, person_name, person_identification, delivered_by, received_by,
-      quantity, folder_id, status, observations, created_by
+    INSERT INTO documentos_recibidos (
+      consecutivo, fecha_recepcion, fecha_entrega, id_dependencia, id_tipo_documento,
+      grupo_clasificacion, subclasificacion, categoria_contable, id_categoria_contable,
+      titulo, nombre_persona, identificacion_persona, entregado_por, recibido_por,
+      cantidad, id_carpeta, estado, observaciones, creado_por
     ) VALUES (?, ?, ?, ?, ?, 'Contabilidad', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     finalConsecutive,
@@ -309,8 +308,8 @@ export function createAccountingDocument(payload, user) {
     Number(dependency_id),
     Number(document_type_id),
     classification_sub || '',
-    resolvedCat.accounting_category,
-    resolvedCat.accounting_category_id,
+    resolvedCat.categoria_contable,
+    resolvedCat.id_categoria_contable,
     title.trim(),
     person_name.trim(),
     person_identification.trim(),
@@ -323,7 +322,7 @@ export function createAccountingDocument(payload, user) {
     user.full_name
   );
 
-  const created = db.prepare('SELECT * FROM received_documents WHERE id = ?').get(r.lastInsertRowid);
+  const created = db.prepare(`SELECT ${COLS.documentoRecibido()} FROM documentos_recibidos WHERE id = ?`).get(r.lastInsertRowid);
   logMovement({
     movement_date: received_date,
     movement_type: 'Recepción',
@@ -334,7 +333,7 @@ export function createAccountingDocument(payload, user) {
     dependency_id: created.dependency_id,
     user_id: user.id,
     responsible_name: created.delivered_by,
-    details: `Documento contable registrado (${qty} und.). Unidad: ${classification_sub || 'N/D'}${resolvedCat.accounting_category ? ` • Cat. Contable: ${resolvedCat.accounting_category}` : ''}.`,
+    details: `Documento contable registrado (${qty} und.). Unidad: ${classification_sub || 'N/D'}${resolvedCat.categoria_contable ? ` • Cat. Contable: ${resolvedCat.categoria_contable}` : ''}.`,
     user_name: user.full_name
   });
 
@@ -342,7 +341,7 @@ export function createAccountingDocument(payload, user) {
 }
 
 export function updateAccountingDocument(id, payload) {
-  const existing = db.prepare("SELECT * FROM received_documents WHERE id = ? AND classification_group = 'Contabilidad'").get(id);
+  const existing = db.prepare("SELECT * FROM documentos_recibidos WHERE id = ? AND grupo_clasificacion = 'Contabilidad'").get(id);
   if (!existing) return null;
 
   const {
@@ -367,38 +366,38 @@ export function updateAccountingDocument(id, payload) {
 
   const resolvedCat = accounting_category !== undefined
     ? resolveAccountingCategory(accounting_category, null)
-    : resolveAccountingCategory(existing.accounting_category, accounting_category_id ?? existing.accounting_category_id);
+    : resolveAccountingCategory(existing.categoria_contable, accounting_category_id ?? existing.id_categoria_contable);
 
   db.prepare(`
-    UPDATE received_documents SET
-      consecutive = ?, received_date = ?, delivery_date = ?, dependency_id = ?, document_type_id = ?,
-      classification_group = 'Contabilidad', classification_sub = ?,
-      accounting_category = ?, accounting_category_id = ?,
-      title = ?, person_name = ?, person_identification = ?, delivered_by = ?, received_by = ?,
-      quantity = ?, folder_id = ?, status = ?, observations = ?, updated_at = datetime('now', 'localtime')
+    UPDATE documentos_recibidos SET
+      consecutivo = ?, fecha_recepcion = ?, fecha_entrega = ?, id_dependencia = ?, id_tipo_documento = ?,
+      grupo_clasificacion = 'Contabilidad', subclasificacion = ?,
+      categoria_contable = ?, id_categoria_contable = ?,
+      titulo = ?, nombre_persona = ?, identificacion_persona = ?, entregado_por = ?, recibido_por = ?,
+      cantidad = ?, id_carpeta = ?, estado = ?, observaciones = ?, fecha_actualizacion = datetime('now', 'localtime')
     WHERE id = ?
   `).run(
-    (consecutive || existing.consecutive).trim().toUpperCase(),
+    (consecutive || existing.consecutivo).trim().toUpperCase(),
     received_date,
-    delivery_date ?? existing.delivery_date,
+    delivery_date ?? existing.fecha_entrega,
     Number(dependency_id),
     Number(document_type_id),
-    classification_sub ?? existing.classification_sub,
-    resolvedCat.accounting_category,
-    resolvedCat.accounting_category_id,
+    classification_sub ?? existing.subclasificacion,
+    resolvedCat.categoria_contable,
+    resolvedCat.id_categoria_contable,
     title.trim(),
-    (person_name ?? existing.person_name).trim(),
-    (person_identification ?? existing.person_identification).trim(),
+    (person_name ?? existing.nombre_persona).trim(),
+    (person_identification ?? existing.identificacion_persona).trim(),
     delivered_by.trim(),
-    (received_by || existing.received_by).trim(),
+    (received_by || existing.recibido_por).trim(),
     Math.max(1, Number(quantity) || 1),
     folder_id ? Number(folder_id) : null,
-    status || existing.status,
-    (observations ?? existing.observations).trim(),
+    status || existing.estado,
+    (observations ?? existing.observaciones).trim(),
     id
   );
 
-  return db.prepare('SELECT * FROM received_documents WHERE id = ?').get(id);
+  return db.prepare(`SELECT ${COLS.documentoRecibido()} FROM documentos_recibidos WHERE id = ?`).get(id);
 }
 
 export function listAccountingFolders(filters = {}) {
@@ -410,49 +409,49 @@ export function listAccountingFolders(filters = {}) {
     status = ''
   } = filters;
 
-  const where = ["f.classification_group = 'Contabilidad'"];
+  const where = ["c.grupo_clasificacion = 'Contabilidad'"];
   const params = [];
 
   if (q.trim()) {
     const like = `%${q.trim()}%`;
-    where.push('(f.code LIKE ? OR f.name LIKE ? OR f.notes LIKE ? OR f.accounting_category LIKE ? OR ac.code LIKE ? OR b.code LIKE ? OR s.code LIKE ?)');
+    where.push('(c.codigo LIKE ? OR c.nombre LIKE ? OR c.observaciones LIKE ? OR c.categoria_contable LIKE ? OR cc.codigo LIKE ? OR cj.codigo LIKE ? OR e.codigo LIKE ?)');
     params.push(like, like, like, like, like, like, like);
   }
   if (classification_sub) {
-    where.push('f.classification_sub = ?');
+    where.push('c.subclasificacion = ?');
     params.push(classification_sub);
   }
   if (accounting_category.trim()) {
     const likeCat = `%${accounting_category.trim()}%`;
-    where.push("(COALESCE(NULLIF(f.accounting_category, ''), ac.code, '') LIKE ?)");
+    where.push("(COALESCE(NULLIF(c.categoria_contable, ''), cc.codigo, '') LIKE ?)");
     params.push(likeCat);
   }
   if (box_id) {
-    where.push('f.box_id = ?');
+    where.push('c.id_caja = ?');
     params.push(Number(box_id));
   }
   if (status) {
-    where.push('f.status = ?');
+    where.push('c.estado = ?');
     params.push(status);
   }
 
   return db.prepare(`
-    SELECT f.*,
-      b.code AS box_code, b.level_label, b.max_folders,
-      s.id AS shelf_id, s.code AS shelf_code, s.name AS shelf_name, s.location_area,
-      d.name AS dependency_name,
-      dt.name AS document_type_name,
-      COALESCE(NULLIF(f.accounting_category, ''), ac.code, '') AS accounting_category_code,
-      COALESCE(ac.name, NULLIF(f.accounting_category, ''), '') AS accounting_category_name,
-      (SELECT COUNT(*) FROM expedientes e WHERE e.folder_id = f.id) AS expediente_count
-    FROM folders f
-    JOIN boxes b ON b.id = f.box_id
-    JOIN shelves s ON s.id = b.shelf_id
-    JOIN dependencies d ON d.id = f.dependency_id
-    JOIN document_types dt ON dt.id = f.document_type_id
-    LEFT JOIN document_types ac ON ac.id = f.accounting_category_id
+    SELECT ${COLS.carpeta('c.')},
+      cj.codigo AS box_code, cj.etiqueta_nivel AS level_label, cj.maximo_carpetas AS max_folders,
+      e.id AS shelf_id, e.codigo AS shelf_code, e.nombre AS shelf_name, e.area_ubicacion AS location_area,
+      d.nombre AS dependency_name,
+      td.nombre AS document_type_name,
+      COALESCE(NULLIF(c.categoria_contable, ''), cc.codigo, '') AS accounting_category_code,
+      COALESCE(cc.nombre, NULLIF(c.categoria_contable, ''), '') AS accounting_category_name,
+      (SELECT COUNT(*) FROM expedientes ex WHERE ex.id_carpeta = c.id) AS expediente_count
+    FROM carpetas c
+    JOIN cajas cj ON cj.id = c.id_caja
+    JOIN estantes e ON e.id = cj.id_estante
+    JOIN dependencias d ON d.id = c.id_dependencia
+    JOIN tipos_documentales td ON td.id = c.id_tipo_documento
+    LEFT JOIN tipos_documentales cc ON cc.id = c.id_categoria_contable
     WHERE ${where.join(' AND ')}
-    ORDER BY f.id DESC
+    ORDER BY c.id DESC
   `).all(...params);
 }
 
@@ -472,12 +471,14 @@ export function createAccountingFolder(payload, user) {
     notes = ''
   } = payload;
 
-  const box = db.prepare('SELECT b.*, s.code AS shelf_code FROM boxes b JOIN shelves s ON s.id = b.shelf_id WHERE b.id = ?').get(Number(box_id));
+  const box = db.prepare(
+    'SELECT cj.*, e.codigo AS shelf_code FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?'
+  ).get(Number(box_id));
   if (!box) throw Object.assign(new Error('La caja seleccionada no existe.'), { statusCode: 400 });
-  const currentInBox = db.prepare('SELECT COUNT(*) AS c FROM folders WHERE box_id = ?').get(box.id).c;
-  if (currentInBox >= box.max_folders) {
+  const currentInBox = db.prepare('SELECT COUNT(*) AS c FROM carpetas WHERE id_caja = ?').get(box.id).c;
+  if (currentInBox >= box.maximo_carpetas) {
     throw Object.assign(
-      new Error(`La caja ${box.code} ya alcanzó su capacidad máxima (${currentInBox}/${box.max_folders} carpetas). Seleccione otra caja o amplíe su capacidad.`),
+      new Error(`La caja ${box.codigo} ya alcanzó su capacidad máxima (${currentInBox}/${box.maximo_carpetas} carpetas). Seleccione otra caja o amplíe su capacidad.`),
       { statusCode: 400 }
     );
   }
@@ -485,10 +486,10 @@ export function createAccountingFolder(payload, user) {
   const resolvedCat = resolveAccountingCategory(accounting_category, accounting_category_id);
 
   const r = db.prepare(`
-    INSERT INTO folders (
-      code, name, box_id, dependency_id, document_type_id,
-      classification_group, classification_sub, accounting_category, accounting_category_id,
-      year, folios_count, status, notes, created_by
+    INSERT INTO carpetas (
+      codigo, nombre, id_caja, id_dependencia, id_tipo_documento,
+      grupo_clasificacion, subclasificacion, categoria_contable, id_categoria_contable,
+      anio, cantidad_folios, estado, observaciones, creado_por
     ) VALUES (?, ?, ?, ?, ?, 'Contabilidad', ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     code.trim().toUpperCase(),
@@ -497,8 +498,8 @@ export function createAccountingFolder(payload, user) {
     Number(dependency_id),
     Number(document_type_id),
     classification_sub || '',
-    resolvedCat.accounting_category,
-    resolvedCat.accounting_category_id,
+    resolvedCat.categoria_contable,
+    resolvedCat.id_categoria_contable,
     Number(year) || 2027,
     Math.max(0, Number(folios_count) || 0),
     status,
@@ -506,7 +507,7 @@ export function createAccountingFolder(payload, user) {
     user.full_name
   );
 
-  const created = db.prepare('SELECT * FROM folders WHERE id = ?').get(r.lastInsertRowid);
+  const created = db.prepare(`SELECT ${COLS.carpeta()} FROM carpetas WHERE id = ?`).get(r.lastInsertRowid);
   logMovement({
     movement_type: 'Ubicación',
     entity_type: 'folder',
@@ -515,7 +516,7 @@ export function createAccountingFolder(payload, user) {
     entity_title: created.name,
     dependency_id: created.dependency_id,
     user_id: user.id,
-    details: `Carpeta contable registrada en Estante ${box.shelf_code} / Caja ${box.code}. Unidad: ${classification_sub || 'N/D'}${resolvedCat.accounting_category ? ` • Cat. Contable: ${resolvedCat.accounting_category}` : ''}.`,
+    details: `Carpeta contable registrada en Estante ${box.shelf_code} / Caja ${box.codigo}. Unidad: ${classification_sub || 'N/D'}${resolvedCat.categoria_contable ? ` • Cat. Contable: ${resolvedCat.categoria_contable}` : ''}.`,
     user_name: user.full_name
   });
 
@@ -523,7 +524,7 @@ export function createAccountingFolder(payload, user) {
 }
 
 export function updateAccountingFolder(id, payload, user) {
-  const existing = db.prepare("SELECT * FROM folders WHERE id = ? AND classification_group = 'Contabilidad'").get(id);
+  const existing = db.prepare("SELECT * FROM carpetas WHERE id = ? AND grupo_clasificacion = 'Contabilidad'").get(id);
   if (!existing) return null;
 
   const {
@@ -542,13 +543,13 @@ export function updateAccountingFolder(id, payload, user) {
   } = payload;
 
   const nextBoxId = Number(box_id);
-  if (nextBoxId !== existing.box_id) {
-    const box = db.prepare('SELECT * FROM boxes WHERE id = ?').get(nextBoxId);
+  if (nextBoxId !== existing.id_caja) {
+    const box = db.prepare('SELECT * FROM cajas WHERE id = ?').get(nextBoxId);
     if (!box) throw Object.assign(new Error('La caja destino no existe.'), { statusCode: 400 });
-    const currentInBox = db.prepare('SELECT COUNT(*) AS c FROM folders WHERE box_id = ?').get(box.id).c;
-    if (currentInBox >= box.max_folders) {
+    const currentInBox = db.prepare('SELECT COUNT(*) AS c FROM carpetas WHERE id_caja = ?').get(box.id).c;
+    if (currentInBox >= box.maximo_carpetas) {
       throw Object.assign(
-        new Error(`La caja destino ${box.code} ya está llena (${currentInBox}/${box.max_folders} carpetas).`),
+        new Error(`La caja destino ${box.codigo} ya está llena (${currentInBox}/${box.maximo_carpetas} carpetas).`),
         { statusCode: 400 }
       );
     }
@@ -556,14 +557,14 @@ export function updateAccountingFolder(id, payload, user) {
 
   const resolvedCat = accounting_category !== undefined
     ? resolveAccountingCategory(accounting_category, null)
-    : resolveAccountingCategory(existing.accounting_category, accounting_category_id ?? existing.accounting_category_id);
+    : resolveAccountingCategory(existing.categoria_contable, accounting_category_id ?? existing.id_categoria_contable);
 
   db.prepare(`
-    UPDATE folders SET
-      code = ?, name = ?, box_id = ?, dependency_id = ?, document_type_id = ?,
-      classification_group = 'Contabilidad', classification_sub = ?,
-      accounting_category = ?, accounting_category_id = ?,
-      year = ?, folios_count = ?, status = ?, notes = ?, updated_at = datetime('now', 'localtime')
+    UPDATE carpetas SET
+      codigo = ?, nombre = ?, id_caja = ?, id_dependencia = ?, id_tipo_documento = ?,
+      grupo_clasificacion = 'Contabilidad', subclasificacion = ?,
+      categoria_contable = ?, id_categoria_contable = ?,
+      anio = ?, cantidad_folios = ?, estado = ?, observaciones = ?, fecha_actualizacion = datetime('now', 'localtime')
     WHERE id = ?
   `).run(
     code.trim().toUpperCase(),
@@ -571,18 +572,18 @@ export function updateAccountingFolder(id, payload, user) {
     nextBoxId,
     Number(dependency_id),
     Number(document_type_id),
-    classification_sub ?? existing.classification_sub,
-    resolvedCat.accounting_category,
-    resolvedCat.accounting_category_id,
-    Number(year) || existing.year,
+    classification_sub ?? existing.subclasificacion,
+    resolvedCat.categoria_contable,
+    resolvedCat.id_categoria_contable,
+    Number(year) || existing.anio,
     Math.max(0, Number(folios_count) || 0),
-    status || existing.status,
-    (notes ?? existing.notes).trim(),
+    status || existing.estado,
+    (notes ?? existing.observaciones).trim(),
     id
   );
 
-  if (nextBoxId !== existing.box_id) {
-    const box = db.prepare('SELECT b.code, s.code AS shelf_code FROM boxes b JOIN shelves s ON s.id = b.shelf_id WHERE b.id = ?').get(nextBoxId);
+  if (nextBoxId !== existing.id_caja) {
+    const box = db.prepare('SELECT cj.codigo, e.codigo AS shelf_code FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?').get(nextBoxId);
     logMovement({
       movement_type: 'Ubicación',
       entity_type: 'folder',
@@ -591,10 +592,10 @@ export function updateAccountingFolder(id, payload, user) {
       entity_title: name.trim(),
       dependency_id: Number(dependency_id),
       user_id: user.id,
-      details: `Carpeta contable reubicada a Estante ${box.shelf_code} / Caja ${box.code}.`,
+      details: `Carpeta contable reubicada a Estante ${box.shelf_code} / Caja ${box.codigo}.`,
       user_name: user.full_name
     });
   }
 
-  return db.prepare('SELECT * FROM folders WHERE id = ?').get(id);
+  return db.prepare(`SELECT ${COLS.carpeta()} FROM carpetas WHERE id = ?`).get(id);
 }

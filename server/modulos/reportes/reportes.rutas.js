@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import multer from 'multer';
-import { DB_PATH, db, generateConsecutive, logMovement } from '../../baseDatos.js';
+import { COLS, DB_PATH, db, generateConsecutive, logMovement } from '../../baseDatos.js';
 import { requireAuth } from '../../autenticacion.js';
 import { listAccountingCategoriesSummary } from '../contabilidad/contabilidad.servicio.js';
 
@@ -10,58 +10,59 @@ router.use(requireAuth);
 
 const uploadCsv = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
-// Dashboard & RF27: Indicadores de gestión documental
+// Panel General & RF27: Indicadores de gestión documental
 router.get('/dashboard', (_req, res) => {
   const today = new Date().toISOString().slice(0, 10);
 
   const totals = {
-    shelves: db.prepare('SELECT COUNT(*) AS c FROM shelves').get().c,
-    boxes: db.prepare('SELECT COUNT(*) AS c FROM boxes').get().c,
-    folders: db.prepare('SELECT COUNT(*) AS c FROM folders').get().c,
+    shelves: db.prepare('SELECT COUNT(*) AS c FROM estantes').get().c,
+    boxes: db.prepare('SELECT COUNT(*) AS c FROM cajas').get().c,
+    folders: db.prepare('SELECT COUNT(*) AS c FROM carpetas').get().c,
     expedientes: db.prepare('SELECT COUNT(*) AS c FROM expedientes').get().c,
-    received_documents: db.prepare('SELECT COUNT(*) AS c FROM received_documents').get().c,
-    historical_records: db.prepare('SELECT COUNT(*) AS c FROM historical_records').get().c,
-    students: db.prepare('SELECT COUNT(*) AS c FROM students').get().c,
-    students_with_pdf: db.prepare('SELECT COUNT(DISTINCT student_id) AS c FROM student_pdfs').get().c,
-    borrowers: db.prepare('SELECT COUNT(*) AS c FROM borrowers WHERE active = 1').get().c,
-    active_loans: db.prepare("SELECT COUNT(*) AS c FROM loans WHERE status IN ('Solicitado', 'En préstamo')").get().c,
-    overdue_loans: db.prepare("SELECT COUNT(*) AS c FROM loans WHERE status IN ('Solicitado', 'En préstamo') AND due_date < ?").get(today).c,
-    returned_loans: db.prepare("SELECT COUNT(*) AS c FROM loans WHERE status = 'Devuelto'").get().c
+    received_documents: db.prepare('SELECT COUNT(*) AS c FROM documentos_recibidos').get().c,
+    historical_records: db.prepare('SELECT COUNT(*) AS c FROM registros_historicos').get().c,
+    students: db.prepare('SELECT COUNT(*) AS c FROM estudiantes').get().c,
+    students_with_pdf: db.prepare('SELECT COUNT(DISTINCT id_estudiante) AS c FROM pdfs_estudiantes').get().c,
+    borrowers: db.prepare('SELECT COUNT(*) AS c FROM responsables_prestamo WHERE activo = 1').get().c,
+    active_loans: db.prepare("SELECT COUNT(*) AS c FROM prestamos WHERE estado IN ('Solicitado', 'En préstamo')").get().c,
+    overdue_loans: db.prepare("SELECT COUNT(*) AS c FROM prestamos WHERE estado IN ('Solicitado', 'En préstamo') AND fecha_vencimiento < ?").get(today).c,
+    returned_loans: db.prepare("SELECT COUNT(*) AS c FROM prestamos WHERE estado = 'Devuelto'").get().c
   };
 
   const boxCapacity = db.prepare(`
-    SELECT b.id, b.code, s.code AS shelf_code, b.max_folders,
-      (SELECT COUNT(*) FROM folders f WHERE f.box_id = b.id) AS folder_count
-    FROM boxes b
-    JOIN shelves s ON s.id = b.shelf_id
-    ORDER BY (CAST((SELECT COUNT(*) FROM folders f WHERE f.box_id = b.id) AS REAL) / b.max_folders) DESC
+    SELECT cj.id, cj.codigo AS code, e.codigo AS shelf_code, cj.maximo_carpetas AS max_folders,
+      (SELECT COUNT(*) FROM carpetas c WHERE c.id_caja = cj.id) AS folder_count
+    FROM cajas cj
+    JOIN estantes e ON e.id = cj.id_estante
+    ORDER BY (CAST((SELECT COUNT(*) FROM carpetas c WHERE c.id_caja = cj.id) AS REAL) / cj.maximo_carpetas) DESC
     LIMIT 8
   `).all();
 
   const pendingLoans = db.prepare(`
-    SELECT l.id, l.consecutive, l.request_date, l.delivery_date, l.due_date, l.status,
-      br.full_name AS borrower_name, br.identification AS borrower_identification,
-      (SELECT COUNT(*) FROM loan_items li WHERE li.loan_id = l.id) AS items_count
-    FROM loans l
-    JOIN borrowers br ON br.id = l.borrower_id
-    WHERE l.status IN ('Solicitado', 'En préstamo')
-    ORDER BY l.due_date ASC
+    SELECT p.id, p.consecutivo AS consecutive, p.fecha_solicitud AS request_date,
+      p.fecha_entrega AS delivery_date, p.fecha_vencimiento AS due_date, p.estado AS status,
+      rp.nombre_completo AS borrower_name, rp.identificacion AS borrower_identification,
+      (SELECT COUNT(*) FROM elementos_prestamo ep WHERE ep.id_prestamo = p.id) AS items_count
+    FROM prestamos p
+    JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+    WHERE p.estado IN ('Solicitado', 'En préstamo')
+    ORDER BY p.fecha_vencimiento ASC
     LIMIT 10
   `).all().map((l) => ({ ...l, is_overdue: Boolean(l.due_date && l.due_date < today) }));
 
   const recentMovements = db.prepare(`
-    SELECT m.*, d.name AS dependency_name, COALESCE(u.full_name, m.user_name) AS user_name
-    FROM movements m
-    LEFT JOIN dependencies d ON d.id = m.dependency_id
-    LEFT JOIN users u ON u.id = m.user_id
+    SELECT ${COLS.movimiento('m.')}, d.nombre AS dependency_name, COALESCE(u.nombre_completo, m.nombre_usuario) AS user_name
+    FROM movimientos m
+    LEFT JOIN dependencias d ON d.id = m.id_dependencia
+    LEFT JOIN usuarios u ON u.id = m.id_usuario
     ORDER BY m.id DESC
     LIMIT 12
   `).all();
 
   const byClassification = db.prepare(`
-    SELECT classification_group, COUNT(*) AS count
-    FROM folders
-    GROUP BY classification_group
+    SELECT grupo_clasificacion AS classification_group, COUNT(*) AS count
+    FROM carpetas
+    GROUP BY grupo_clasificacion
     ORDER BY count DESC
   `).all();
 
@@ -82,45 +83,45 @@ router.get('/by-dependency', (req, res) => {
   const { from_date = '', to_date = '' } = req.query;
   const docDateFilter = [];
   const docParams = [];
-  if (from_date) { docDateFilter.push('rd.received_date >= ?'); docParams.push(from_date); }
-  if (to_date) { docDateFilter.push('rd.received_date <= ?'); docParams.push(to_date); }
+  if (from_date) { docDateFilter.push('dr.fecha_recepcion >= ?'); docParams.push(from_date); }
+  if (to_date) { docDateFilter.push('dr.fecha_recepcion <= ?'); docParams.push(to_date); }
 
   const movDateFilter = [];
   const movParams = [];
-  if (from_date) { movDateFilter.push('m.movement_date >= ?'); movParams.push(from_date); }
-  if (to_date) { movDateFilter.push('m.movement_date <= ?'); movParams.push(to_date); }
+  if (from_date) { movDateFilter.push('m.fecha_movimiento >= ?'); movParams.push(from_date); }
+  if (to_date) { movDateFilter.push('m.fecha_movimiento <= ?'); movParams.push(to_date); }
 
-  const dependencies = db.prepare('SELECT id, code, name FROM dependencies ORDER BY name ASC').all();
+  const dependencies = db.prepare('SELECT id, codigo AS code, nombre AS name FROM dependencias ORDER BY nombre ASC').all();
 
   const consolidated = dependencies.map((dep) => {
-    const folders = db.prepare('SELECT COUNT(*) AS c FROM folders WHERE dependency_id = ?').get(dep.id).c;
-    const expedientes = db.prepare('SELECT COUNT(*) AS c FROM expedientes WHERE dependency_id = ?').get(dep.id).c;
-    const historical = db.prepare('SELECT COUNT(*) AS c FROM historical_records WHERE dependency_id = ?').get(dep.id).c;
+    const folders = db.prepare('SELECT COUNT(*) AS c FROM carpetas WHERE id_dependencia = ?').get(dep.id).c;
+    const expedientes = db.prepare('SELECT COUNT(*) AS c FROM expedientes WHERE id_dependencia = ?').get(dep.id).c;
+    const historical = db.prepare('SELECT COUNT(*) AS c FROM registros_historicos WHERE id_dependencia = ?').get(dep.id).c;
 
     const receivedDocs = db.prepare(
-      `SELECT COUNT(*) AS c FROM received_documents rd WHERE rd.dependency_id = ? ${docDateFilter.length ? 'AND ' + docDateFilter.join(' AND ') : ''}`
+      `SELECT COUNT(*) AS c FROM documentos_recibidos dr WHERE dr.id_dependencia = ? ${docDateFilter.length ? 'AND ' + docDateFilter.join(' AND ') : ''}`
     ).get(dep.id, ...docParams).c;
 
     const receivedUnits = db.prepare(
-      `SELECT COALESCE(SUM(rd.quantity), 0) AS s FROM received_documents rd WHERE rd.dependency_id = ? ${docDateFilter.length ? 'AND ' + docDateFilter.join(' AND ') : ''}`
+      `SELECT COALESCE(SUM(dr.cantidad), 0) AS s FROM documentos_recibidos dr WHERE dr.id_dependencia = ? ${docDateFilter.length ? 'AND ' + docDateFilter.join(' AND ') : ''}`
     ).get(dep.id, ...docParams).s;
 
     const activeLoans = db.prepare(`
       SELECT COUNT(*) AS c
-      FROM loans l
-      JOIN borrowers br ON br.id = l.borrower_id
-      WHERE br.dependency_id = ? AND l.status IN ('Solicitado', 'En préstamo')
+      FROM prestamos p
+      JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+      WHERE rp.id_dependencia = ? AND p.estado IN ('Solicitado', 'En préstamo')
     `).get(dep.id).c;
 
     const totalLoans = db.prepare(`
       SELECT COUNT(*) AS c
-      FROM loans l
-      JOIN borrowers br ON br.id = l.borrower_id
-      WHERE br.dependency_id = ?
+      FROM prestamos p
+      JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+      WHERE rp.id_dependencia = ?
     `).get(dep.id).c;
 
     const movements = db.prepare(
-      `SELECT COUNT(*) AS c FROM movements m WHERE m.dependency_id = ? ${movDateFilter.length ? 'AND ' + movDateFilter.join(' AND ') : ''}`
+      `SELECT COUNT(*) AS c FROM movimientos m WHERE m.id_dependencia = ? ${movDateFilter.length ? 'AND ' + movDateFilter.join(' AND ') : ''}`
     ).get(dep.id, ...movParams).c;
 
     return {
@@ -145,46 +146,49 @@ router.get('/deliveries-and-loans', (req, res) => {
 
   const dWhere = [];
   const dParams = [];
-  if (from_date) { dWhere.push('rd.received_date >= ?'); dParams.push(from_date); }
-  if (to_date) { dWhere.push('rd.received_date <= ?'); dParams.push(to_date); }
-  if (dependency_id) { dWhere.push('rd.dependency_id = ?'); dParams.push(Number(dependency_id)); }
+  if (from_date) { dWhere.push('dr.fecha_recepcion >= ?'); dParams.push(from_date); }
+  if (to_date) { dWhere.push('dr.fecha_recepcion <= ?'); dParams.push(to_date); }
+  if (dependency_id) { dWhere.push('dr.id_dependencia = ?'); dParams.push(Number(dependency_id)); }
 
   const deliveries = db.prepare(`
-    SELECT rd.consecutive, rd.received_date, rd.delivery_date, rd.title, rd.quantity,
-      rd.delivered_by, rd.received_by, rd.status, rd.classification_group, rd.classification_sub,
-      rd.observations, d.name AS dependency_name, dt.name AS document_type_name,
-      COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') AS accounting_category_code
-    FROM received_documents rd
-    JOIN dependencies d ON d.id = rd.dependency_id
-    JOIN document_types dt ON dt.id = rd.document_type_id
-    LEFT JOIN document_types ac ON ac.id = rd.accounting_category_id
+    SELECT dr.consecutivo AS consecutive, dr.fecha_recepcion AS received_date, dr.fecha_entrega AS delivery_date,
+      dr.titulo AS title, dr.cantidad AS quantity, dr.entregado_por AS delivered_by, dr.recibido_por AS received_by,
+      dr.estado AS status, dr.grupo_clasificacion AS classification_group, dr.subclasificacion AS classification_sub,
+      dr.observaciones AS observations, d.nombre AS dependency_name, td.nombre AS document_type_name,
+      COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') AS accounting_category_code
+    FROM documentos_recibidos dr
+    JOIN dependencias d ON d.id = dr.id_dependencia
+    JOIN tipos_documentales td ON td.id = dr.id_tipo_documento
+    LEFT JOIN tipos_documentales cc ON cc.id = dr.id_categoria_contable
     ${dWhere.length ? 'WHERE ' + dWhere.join(' AND ') : ''}
-    ORDER BY rd.received_date DESC, rd.id DESC
+    ORDER BY dr.fecha_recepcion DESC, dr.id DESC
   `).all(...dParams);
 
   const lWhere = [];
   const lParams = [];
-  if (from_date) { lWhere.push('l.request_date >= ?'); lParams.push(from_date); }
-  if (to_date) { lWhere.push('l.request_date <= ?'); lParams.push(to_date); }
-  if (dependency_id) { lWhere.push('br.dependency_id = ?'); lParams.push(Number(dependency_id)); }
+  if (from_date) { lWhere.push('p.fecha_solicitud >= ?'); lParams.push(from_date); }
+  if (to_date) { lWhere.push('p.fecha_solicitud <= ?'); lParams.push(to_date); }
+  if (dependency_id) { lWhere.push('rp.id_dependencia = ?'); lParams.push(Number(dependency_id)); }
 
   const loans = db.prepare(`
-    SELECT l.id, l.consecutive, l.request_date, l.delivery_date, l.due_date, l.return_date,
-      l.status, l.purpose, l.observations, l.return_observations,
-      br.full_name AS borrower_name, br.identification AS borrower_identification,
-      d.name AS dependency_name,
-      (SELECT GROUP_CONCAT(li.item_label, ' | ') FROM loan_items li WHERE li.loan_id = l.id) AS items_summary
-    FROM loans l
-    JOIN borrowers br ON br.id = l.borrower_id
-    LEFT JOIN dependencies d ON d.id = br.dependency_id
+    SELECT p.id, p.consecutivo AS consecutive, p.fecha_solicitud AS request_date,
+      p.fecha_entrega AS delivery_date, p.fecha_vencimiento AS due_date, p.fecha_devolucion AS return_date,
+      p.estado AS status, p.motivo AS purpose, p.observaciones AS observations,
+      p.observaciones_devolucion AS return_observations,
+      rp.nombre_completo AS borrower_name, rp.identificacion AS borrower_identification,
+      d.nombre AS dependency_name,
+      (SELECT GROUP_CONCAT(ep.etiqueta_elemento, ' | ') FROM elementos_prestamo ep WHERE ep.id_prestamo = p.id) AS items_summary
+    FROM prestamos p
+    JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+    LEFT JOIN dependencias d ON d.id = rp.id_dependencia
     ${lWhere.length ? 'WHERE ' + lWhere.join(' AND ') : ''}
-    ORDER BY l.request_date DESC, l.id DESC
+    ORDER BY p.fecha_solicitud DESC, p.id DESC
   `).all(...lParams);
 
   res.json({ deliveries, loans });
 });
 
-// CSV Export for Excel compatibility
+// Exportación CSV compatible con Excel
 function toCsv(headers, rows) {
   const esc = (v) => {
     const s = String(v ?? '');
@@ -195,7 +199,7 @@ function toCsv(headers, rows) {
   for (const r of rows) {
     lines.push(r.map(esc).join(','));
   }
-  return '\uFEFF' + lines.join('\r\n'); // UTF-8 BOM for Excel Spanish accents
+  return '\uFEFF' + lines.join('\r\n');
 }
 
 router.get('/export/:type', (req, res) => {
@@ -205,24 +209,24 @@ router.get('/export/:type', (req, res) => {
   if (type === 'deliveries') {
     const where = [];
     const params = [];
-    if (from_date) { where.push('rd.received_date >= ?'); params.push(from_date); }
-    if (to_date) { where.push('rd.received_date <= ?'); params.push(to_date); }
-    if (dependency_id) { where.push('rd.dependency_id = ?'); params.push(Number(dependency_id)); }
+    if (from_date) { where.push('dr.fecha_recepcion >= ?'); params.push(from_date); }
+    if (to_date) { where.push('dr.fecha_recepcion <= ?'); params.push(to_date); }
+    if (dependency_id) { where.push('dr.id_dependencia = ?'); params.push(Number(dependency_id)); }
     const rows = db.prepare(`
-      SELECT rd.consecutive, rd.received_date, rd.delivery_date, d.name AS dep, dt.name AS dt,
-        rd.classification_group, rd.classification_sub, COALESCE(NULLIF(rd.accounting_category, ''), ac.code, '') AS cat,
-        rd.title, rd.delivered_by, rd.received_by, rd.quantity, rd.status, rd.observations
-      FROM received_documents rd
-      JOIN dependencies d ON d.id = rd.dependency_id
-      JOIN document_types dt ON dt.id = rd.document_type_id
-      LEFT JOIN document_types ac ON ac.id = rd.accounting_category_id
+      SELECT dr.consecutivo, dr.fecha_recepcion, dr.fecha_entrega, d.nombre AS dep, td.nombre AS td,
+        dr.grupo_clasificacion, dr.subclasificacion, COALESCE(NULLIF(dr.categoria_contable, ''), cc.codigo, '') AS cat,
+        dr.titulo, dr.entregado_por, dr.recibido_por, dr.cantidad, dr.estado, dr.observaciones
+      FROM documentos_recibidos dr
+      JOIN dependencias d ON d.id = dr.id_dependencia
+      JOIN tipos_documentales td ON td.id = dr.id_tipo_documento
+      LEFT JOIN tipos_documentales cc ON cc.id = dr.id_categoria_contable
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY rd.received_date DESC
+      ORDER BY dr.fecha_recepcion DESC
     `).all(...params);
 
     const csv = toCsv(
       ['Consecutivo', 'Fecha Recepción', 'Fecha Entrega', 'Dependencia', 'Tipo Documental', 'Clasificación', 'Subclasificación', 'Cat. Contable', 'Título/Asunto', 'Entregado Por', 'Recibido Por', 'Cantidad', 'Estado', 'Observaciones'],
-      rows.map((r) => [r.consecutive, r.received_date, r.delivery_date, r.dep, r.dt, r.classification_group, r.classification_sub, r.cat, r.title, r.delivered_by, r.received_by, r.quantity, r.status, r.observations])
+      rows.map((r) => [r.consecutivo, r.fecha_recepcion, r.fecha_entrega, r.dep, r.td, r.grupo_clasificacion, r.subclasificacion, r.cat, r.titulo, r.entregado_por, r.recibido_por, r.cantidad, r.estado, r.observaciones])
     );
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="reporte_entregas_colegio_los_samanes.csv"');
@@ -232,24 +236,24 @@ router.get('/export/:type', (req, res) => {
   if (type === 'loans') {
     const where = [];
     const params = [];
-    if (from_date) { where.push('l.request_date >= ?'); params.push(from_date); }
-    if (to_date) { where.push('l.request_date <= ?'); params.push(to_date); }
-    if (dependency_id) { where.push('br.dependency_id = ?'); params.push(Number(dependency_id)); }
+    if (from_date) { where.push('p.fecha_solicitud >= ?'); params.push(from_date); }
+    if (to_date) { where.push('p.fecha_solicitud <= ?'); params.push(to_date); }
+    if (dependency_id) { where.push('rp.id_dependencia = ?'); params.push(Number(dependency_id)); }
     const rows = db.prepare(`
-      SELECT l.consecutive, l.request_date, l.delivery_date, l.due_date, l.return_date, l.status,
-        br.full_name, br.identification, COALESCE(d.name,'') AS dep,
-        (SELECT GROUP_CONCAT(li.item_label, ' | ') FROM loan_items li WHERE li.loan_id = l.id) AS items,
-        l.purpose, l.observations, l.return_observations
-      FROM loans l
-      JOIN borrowers br ON br.id = l.borrower_id
-      LEFT JOIN dependencies d ON d.id = br.dependency_id
+      SELECT p.consecutivo, p.fecha_solicitud, p.fecha_entrega, p.fecha_vencimiento, p.fecha_devolucion, p.estado,
+        rp.nombre_completo, rp.identificacion, COALESCE(d.nombre, '') AS dep,
+        (SELECT GROUP_CONCAT(ep.etiqueta_elemento, ' | ') FROM elementos_prestamo ep WHERE ep.id_prestamo = p.id) AS items,
+        p.motivo, p.observaciones, p.observaciones_devolucion
+      FROM prestamos p
+      JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+      LEFT JOIN dependencias d ON d.id = rp.id_dependencia
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY l.request_date DESC
+      ORDER BY p.fecha_solicitud DESC
     `).all(...params);
 
     const csv = toCsv(
       ['Consecutivo', 'Fecha Solicitud', 'Fecha Entrega', 'Fecha Est. Devolución', 'Fecha Real Devolución', 'Estado', 'Responsable', 'Identificación', 'Dependencia', 'Carpetas/Expedientes', 'Motivo', 'Observaciones', 'Obs. Devolución'],
-      rows.map((r) => [r.consecutive, r.request_date, r.delivery_date, r.due_date, r.return_date, r.status, r.full_name, r.identification, r.dep, r.items, r.purpose, r.observations, r.return_observations])
+      rows.map((r) => [r.consecutivo, r.fecha_solicitud, r.fecha_entrega, r.fecha_vencimiento, r.fecha_devolucion, r.estado, r.nombre_completo, r.identificacion, r.dep, r.items, r.motivo, r.observaciones, r.observaciones_devolucion])
     );
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="reporte_prestamos_colegio_los_samanes.csv"');
@@ -258,20 +262,20 @@ router.get('/export/:type', (req, res) => {
 
   if (type === 'inventory') {
     const rows = db.prepare(`
-      SELECT s.code AS shelf, b.code AS box, b.level_label, f.code AS folder, f.name,
-        d.name AS dep, dt.name AS dt, f.classification_group, f.classification_sub,
-        COALESCE(NULLIF(f.accounting_category, ''), ac.code, '') AS cat, f.year, f.folios_count, f.status
-      FROM folders f
-      JOIN boxes b ON b.id = f.box_id
-      JOIN shelves s ON s.id = b.shelf_id
-      JOIN dependencies d ON d.id = f.dependency_id
-      JOIN document_types dt ON dt.id = f.document_type_id
-      LEFT JOIN document_types ac ON ac.id = f.accounting_category_id
-      ORDER BY s.code, b.code, f.code
+      SELECT e.codigo AS estante, cj.codigo AS caja, cj.etiqueta_nivel, c.codigo AS carpeta, c.nombre,
+        d.nombre AS dep, td.nombre AS td, c.grupo_clasificacion, c.subclasificacion,
+        COALESCE(NULLIF(c.categoria_contable, ''), cc.codigo, '') AS cat, c.anio, c.cantidad_folios, c.estado
+      FROM carpetas c
+      JOIN cajas cj ON cj.id = c.id_caja
+      JOIN estantes e ON e.id = cj.id_estante
+      JOIN dependencias d ON d.id = c.id_dependencia
+      JOIN tipos_documentales td ON td.id = c.id_tipo_documento
+      LEFT JOIN tipos_documentales cc ON cc.id = c.id_categoria_contable
+      ORDER BY e.codigo, cj.codigo, c.codigo
     `).all();
     const csv = toCsv(
       ['Estante', 'Caja', 'Nivel', 'Código Carpeta', 'Nombre Carpeta', 'Dependencia', 'Tipo Documental', 'Clasificación', 'Subclasificación', 'Cat. Contable', 'Año', 'Folios', 'Estado'],
-      rows.map((r) => [r.shelf, r.box, r.level_label, r.folder, r.name, r.dep, r.dt, r.classification_group, r.classification_sub, r.cat, r.year, r.folios_count, r.status])
+      rows.map((r) => [r.estante, r.caja, r.etiqueta_nivel, r.carpeta, r.nombre, r.dep, r.td, r.grupo_clasificacion, r.subclasificacion, r.cat, r.anio, r.cantidad_folios, r.estado])
     );
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="inventario_carpetas_colegio_los_samanes.csv"');
@@ -281,7 +285,7 @@ router.get('/export/:type', (req, res) => {
   res.status(400).json({ error: 'Tipo de reporte no válido.' });
 });
 
-// Propuesta: Migrar registros existentes en Excel (CSV import for received documents or students)
+// Migración de registros existentes desde CSV/Excel
 function parseCsvLines(text) {
   const clean = text.replace(/^\uFEFF/, '').trim();
   if (!clean) return [];
@@ -330,10 +334,10 @@ router.post('/import-csv/:target', uploadCsv.single('file'), (req, res) => {
   const errors = [];
 
   if (target === 'documents') {
-    const defaultDep = db.prepare('SELECT id FROM dependencies ORDER BY id ASC LIMIT 1').get();
-    const defaultDt = db.prepare("SELECT id FROM document_types WHERE category_type = 'general' ORDER BY id ASC LIMIT 1").get();
-    const allDeps = db.prepare('SELECT id, name, code FROM dependencies').all();
-    const allDts = db.prepare("SELECT id, name, code FROM document_types WHERE category_type = 'general'").all();
+    const defaultDep = db.prepare('SELECT id FROM dependencias ORDER BY id ASC LIMIT 1').get();
+    const defaultDt = db.prepare("SELECT id FROM tipos_documentales WHERE tipo_categoria = 'general' ORDER BY id ASC LIMIT 1").get();
+    const allDeps = db.prepare('SELECT id, nombre, codigo FROM dependencias').all();
+    const allDts = db.prepare("SELECT id, nombre, codigo FROM tipos_documentales WHERE tipo_categoria = 'general'").all();
 
     rows.forEach((r, idx) => {
       const title = r.titulo || r.asunto || r.nombre || '';
@@ -342,17 +346,17 @@ router.post('/import-csv/:target', uploadCsv.single('file'), (req, res) => {
       if (!title) { errors.push(`Fila ${idx + 2}: falta columna titulo/asunto.`); return; }
 
       const depText = (r.dependencia || '').toLowerCase();
-      const depMatch = allDeps.find((d) => d.name.toLowerCase() === depText || d.code.toLowerCase() === depText) || defaultDep;
+      const depMatch = allDeps.find((d) => d.nombre.toLowerCase() === depText || d.codigo.toLowerCase() === depText) || defaultDep;
       const dtText = (r.tipo_documental || r.tipo || '').toLowerCase();
-      const dtMatch = allDts.find((d) => d.name.toLowerCase() === dtText || d.code.toLowerCase() === dtText) || defaultDt;
+      const dtMatch = allDts.find((d) => d.nombre.toLowerCase() === dtText || d.codigo.toLowerCase() === dtText) || defaultDt;
 
       try {
-        const cons = r.consecutivo ? r.consecutivo.toUpperCase() : generateConsecutive('received_documents', 'ENT');
+        const cons = r.consecutivo ? r.consecutivo.toUpperCase() : generateConsecutive('documentos_recibidos', 'ENT');
         db.prepare(`
-          INSERT INTO received_documents (
-            consecutive, received_date, delivery_date, dependency_id, document_type_id,
-            classification_group, classification_sub, title, delivered_by, received_by,
-            quantity, status, observations, created_by
+          INSERT INTO documentos_recibidos (
+            consecutivo, fecha_recepcion, fecha_entrega, id_dependencia, id_tipo_documento,
+            grupo_clasificacion, subclasificacion, titulo, entregado_por, recibido_por,
+            cantidad, estado, observaciones, creado_por
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           cons,
@@ -385,8 +389,8 @@ router.post('/import-csv/:target', uploadCsv.single('file'), (req, res) => {
       }
       try {
         db.prepare(`
-          INSERT INTO students (
-            full_name, id_type, identification, grade, school_year, guardian_name, guardian_phone, status, observations, created_by
+          INSERT INTO estudiantes (
+            nombre_completo, tipo_identificacion, identificacion, grado, anio_lectivo, nombre_acudiente, telefono_acudiente, estado, observaciones, creado_por
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           fullName,
@@ -424,7 +428,7 @@ router.post('/import-csv/:target', uploadCsv.single('file'), (req, res) => {
   res.json({ imported, total_rows: rows.length, errors: errors.slice(0, 20) });
 });
 
-// Propuesta Sección 9: Copias de seguridad de la base de datos
+// Copias de seguridad de la base de datos
 router.get('/backup', (_req, res) => {
   if (!fs.existsSync(DB_PATH)) {
     return res.status(404).json({ error: 'No se encontró el archivo de base de datos.' });

@@ -38,295 +38,331 @@ export const ACCOUNTING_SUBGROUPS_RF07 = ['Samanes', 'Inversiones', 'Jardines'];
 
 export const CLASSIFICATION_GROUPS = ['Contabilidad', 'Históricos', 'Grados', 'General'];
 
-const OPTIMIZED_SCHEMA_SQL = `
-  CREATE TABLE IF NOT EXISTS users (
+// Proyecciones reutilizables (columnas físicas en español -> contrato JSON esperado por el frontend)
+export const COLS = {
+  dependencia: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}descripcion AS description, ${p}activo AS active, ${p}fecha_creacion AS created_at`,
+  tipoDocumental: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}tipo_categoria AS category_type, ${p}descripcion AS description, ${p}activo AS active, ${p}fecha_creacion AS created_at`,
+  unidadContable: (p = '') =>
+    `${p}id, ${p}nombre AS name, ${p}descripcion AS description, ${p}activo AS active, ${p}fecha_creacion AS created_at`,
+  estante: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}area_ubicacion AS location_area, ${p}niveles AS levels, ${p}observaciones AS notes, ${p}fecha_creacion AS created_at`,
+  caja: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}id_estante AS shelf_id, ${p}etiqueta_nivel AS level_label, ${p}maximo_carpetas AS max_folders, ${p}descripcion AS description, ${p}fecha_creacion AS created_at`,
+  carpeta: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}id_caja AS box_id, ${p}id_dependencia AS dependency_id, ${p}id_tipo_documento AS document_type_id, ${p}grupo_clasificacion AS classification_group, ${p}subclasificacion AS classification_sub, ${p}categoria_contable AS accounting_category, ${p}id_categoria_contable AS accounting_category_id, ${p}anio AS year, ${p}cantidad_folios AS folios_count, ${p}estado AS status, ${p}observaciones AS notes, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  expediente: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}id_carpeta AS folder_id, ${p}nombre_titular AS subject_name, ${p}identificacion_titular AS subject_id_number, ${p}id_dependencia AS dependency_id, ${p}id_tipo_documento AS document_type_id, ${p}fecha_documento AS document_date, ${p}cantidad_folios AS folios_count, ${p}estado AS status, ${p}observaciones AS notes, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  documentoRecibido: (p = '') =>
+    `${p}id, ${p}consecutivo AS consecutive, ${p}fecha_recepcion AS received_date, ${p}fecha_entrega AS delivery_date, ${p}id_dependencia AS dependency_id, ${p}id_tipo_documento AS document_type_id, ${p}grupo_clasificacion AS classification_group, ${p}subclasificacion AS classification_sub, ${p}categoria_contable AS accounting_category, ${p}id_categoria_contable AS accounting_category_id, ${p}titulo AS title, ${p}nombre_persona AS person_name, ${p}identificacion_persona AS person_identification, ${p}entregado_por AS delivered_by, ${p}recibido_por AS received_by, ${p}cantidad AS quantity, ${p}id_carpeta AS folder_id, ${p}estado AS status, ${p}observaciones AS observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  registroHistorico: (p = '') =>
+    `${p}id, ${p}codigo AS code, ${p}titulo AS title, ${p}periodo_anio AS period_year, ${p}fecha_registro AS record_date, ${p}id_dependencia AS dependency_id, ${p}id_tipo_documento AS document_type_id, ${p}nombre_persona AS person_name, ${p}identificacion_persona AS person_identification, ${p}id_carpeta AS folder_id, ${p}id_caja AS box_id, ${p}id_estante AS shelf_id, ${p}estado_conservacion AS conservation_status, ${p}descripcion AS description, ${p}observaciones AS observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  responsable: (p = '') =>
+    `${p}id, ${p}nombre_completo AS full_name, ${p}identificacion AS identification, ${p}cargo AS role_position, ${p}id_dependencia AS dependency_id, ${p}telefono AS phone, ${p}correo_electronico AS email, ${p}activo AS active, ${p}observaciones AS notes, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  prestamo: (p = '') =>
+    `${p}id, ${p}consecutivo AS consecutive, ${p}id_responsable AS borrower_id, ${p}fecha_solicitud AS request_date, ${p}fecha_entrega AS delivery_date, ${p}fecha_vencimiento AS due_date, ${p}fecha_devolucion AS return_date, ${p}estado AS status, ${p}motivo AS purpose, ${p}observaciones AS observations, ${p}observaciones_devolucion AS return_observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  elementoPrestamo: (p = '') =>
+    `${p}id, ${p}id_prestamo AS loan_id, CASE WHEN ${p}tipo_elemento = 'carpeta' THEN 'folder' ELSE ${p}tipo_elemento END AS item_type, ${p}id_carpeta AS folder_id, ${p}id_expediente AS expediente_id, ${p}etiqueta_elemento AS item_label`,
+  estudiante: (p = '') =>
+    `${p}id, ${p}nombre_completo AS full_name, ${p}tipo_identificacion AS id_type, ${p}identificacion AS identification, ${p}grado AS grade, ${p}anio_lectivo AS school_year, ${p}nombre_acudiente AS guardian_name, ${p}telefono_acudiente AS guardian_phone, ${p}estado AS status, ${p}id_carpeta AS folder_id, ${p}observaciones AS observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+  pdfEstudiante: (p = '') =>
+    `${p}id, ${p}id_estudiante AS student_id, ${p}titulo AS title, ${p}nombre_archivo_original AS original_filename, ${p}nombre_archivo_guardado AS stored_filename, ${p}tamano_archivo AS file_size, ${p}observaciones AS notes, ${p}cargado_por AS uploaded_by, ${p}fecha_carga AS uploaded_at`,
+  movimiento: (p = '') =>
+    `${p}id, ${p}fecha_movimiento AS movement_date, ${p}tipo_movimiento AS movement_type, ${p}tipo_nota AS note_type, ${p}tipo_entidad AS entity_type, ${p}id_entidad AS entity_id, ${p}codigo_entidad AS entity_code, ${p}titulo_entidad AS entity_title, ${p}id_dependencia AS dependency_id, ${p}id_usuario AS user_id, ${p}nombre_responsable AS responsible_name, ${p}detalles AS details, ${p}nombre_usuario AS user_name, ${p}fecha_creacion AS created_at`
+};
+
+const ESQUEMA_ESPANOL_SQL = `
+  CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE,
-    full_name TEXT NOT NULL,
-    email TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL CHECK(role IN ('Administrador', 'Archivista')),
-    position TEXT NOT NULL DEFAULT '',
-    password_hash TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-    token_version INTEGER NOT NULL DEFAULT 1,
-    preferences TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    nombre_usuario TEXT NOT NULL UNIQUE,
+    nombre_completo TEXT NOT NULL,
+    correo_electronico TEXT NOT NULL DEFAULT '',
+    rol TEXT NOT NULL CHECK(rol IN ('Administrador', 'Archivista')),
+    cargo TEXT NOT NULL DEFAULT '',
+    hash_contrasena TEXT NOT NULL,
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    version_token INTEGER NOT NULL DEFAULT 1,
+    preferencias TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
-  CREATE TABLE IF NOT EXISTS dependencies (
+  CREATE TABLE IF NOT EXISTS dependencias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    codigo TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL UNIQUE,
+    descripcion TEXT NOT NULL DEFAULT '',
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
-  CREATE TABLE IF NOT EXISTS document_types (
+  CREATE TABLE IF NOT EXISTS tipos_documentales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    category_type TEXT NOT NULL DEFAULT 'general' CHECK(category_type IN ('general', 'accounting')),
-    description TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    UNIQUE(category_type, name)
+    codigo TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL,
+    tipo_categoria TEXT NOT NULL DEFAULT 'general' CHECK(tipo_categoria IN ('general', 'contable')),
+    descripcion TEXT NOT NULL DEFAULT '',
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(tipo_categoria, nombre)
   );
 
-  CREATE TABLE IF NOT EXISTS accounting_units (
+  CREATE TABLE IF NOT EXISTS unidades_contables (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    nombre TEXT NOT NULL UNIQUE,
+    descripcion TEXT NOT NULL DEFAULT '',
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
-  CREATE TABLE IF NOT EXISTS shelves (
+  CREATE TABLE IF NOT EXISTS estantes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    location_area TEXT NOT NULL DEFAULT 'Archivo Central',
-    levels INTEGER NOT NULL DEFAULT 5 CHECK(levels >= 1),
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    codigo TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL,
+    area_ubicacion TEXT NOT NULL DEFAULT 'Archivo Central',
+    niveles INTEGER NOT NULL DEFAULT 5 CHECK(niveles >= 1),
+    observaciones TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
-  CREATE TABLE IF NOT EXISTS boxes (
+  CREATE TABLE IF NOT EXISTS cajas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    shelf_id INTEGER NOT NULL,
-    level_label TEXT NOT NULL DEFAULT 'Nivel 1',
-    max_folders INTEGER NOT NULL DEFAULT 10 CHECK(max_folders >= 1),
-    description TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE RESTRICT
+    codigo TEXT NOT NULL UNIQUE,
+    id_estante INTEGER NOT NULL,
+    etiqueta_nivel TEXT NOT NULL DEFAULT 'Nivel 1',
+    maximo_carpetas INTEGER NOT NULL DEFAULT 10 CHECK(maximo_carpetas >= 1),
+    descripcion TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_estante) REFERENCES estantes(id) ON DELETE RESTRICT
   );
 
-  CREATE TABLE IF NOT EXISTS folders (
+  CREATE TABLE IF NOT EXISTS carpetas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    box_id INTEGER NOT NULL,
-    dependency_id INTEGER NOT NULL,
-    document_type_id INTEGER NOT NULL,
-    classification_group TEXT NOT NULL DEFAULT 'General' CHECK(classification_group IN ('Contabilidad', 'Históricos', 'Grados', 'General')),
-    classification_sub TEXT NOT NULL DEFAULT '',
-    accounting_category TEXT NOT NULL DEFAULT '',
-    accounting_category_id INTEGER,
-    year INTEGER NOT NULL DEFAULT 2027,
-    folios_count INTEGER NOT NULL DEFAULT 0 CHECK(folios_count >= 0),
-    status TEXT NOT NULL DEFAULT 'Disponible' CHECK(status IN ('Disponible', 'En préstamo', 'En revisión', 'Archivada')),
-    notes TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (box_id) REFERENCES boxes(id) ON DELETE RESTRICT,
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE RESTRICT,
-    FOREIGN KEY (document_type_id) REFERENCES document_types(id) ON DELETE RESTRICT,
-    FOREIGN KEY (accounting_category_id) REFERENCES document_types(id) ON DELETE SET NULL
+    codigo TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL,
+    id_caja INTEGER NOT NULL,
+    id_dependencia INTEGER NOT NULL,
+    id_tipo_documento INTEGER NOT NULL,
+    grupo_clasificacion TEXT NOT NULL DEFAULT 'General' CHECK(grupo_clasificacion IN ('Contabilidad', 'Históricos', 'Grados', 'General')),
+    subclasificacion TEXT NOT NULL DEFAULT '',
+    categoria_contable TEXT NOT NULL DEFAULT '',
+    id_categoria_contable INTEGER,
+    anio INTEGER NOT NULL DEFAULT 2027,
+    cantidad_folios INTEGER NOT NULL DEFAULT 0 CHECK(cantidad_folios >= 0),
+    estado TEXT NOT NULL DEFAULT 'Disponible' CHECK(estado IN ('Disponible', 'En préstamo', 'En revisión', 'Archivada')),
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_caja) REFERENCES cajas(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_tipo_documento) REFERENCES tipos_documentales(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_categoria_contable) REFERENCES tipos_documentales(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS expedientes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    folder_id INTEGER NOT NULL,
-    subject_name TEXT NOT NULL DEFAULT '',
-    subject_id_number TEXT NOT NULL DEFAULT '',
-    dependency_id INTEGER NOT NULL,
-    document_type_id INTEGER NOT NULL,
-    document_date TEXT NOT NULL DEFAULT '',
-    folios_count INTEGER NOT NULL DEFAULT 0 CHECK(folios_count >= 0),
-    status TEXT NOT NULL DEFAULT 'Disponible' CHECK(status IN ('Disponible', 'En préstamo', 'Archivado')),
-    notes TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE RESTRICT,
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE RESTRICT,
-    FOREIGN KEY (document_type_id) REFERENCES document_types(id) ON DELETE RESTRICT
+    codigo TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL,
+    id_carpeta INTEGER NOT NULL,
+    nombre_titular TEXT NOT NULL DEFAULT '',
+    identificacion_titular TEXT NOT NULL DEFAULT '',
+    id_dependencia INTEGER NOT NULL,
+    id_tipo_documento INTEGER NOT NULL,
+    fecha_documento TEXT NOT NULL DEFAULT '',
+    cantidad_folios INTEGER NOT NULL DEFAULT 0 CHECK(cantidad_folios >= 0),
+    estado TEXT NOT NULL DEFAULT 'Disponible' CHECK(estado IN ('Disponible', 'En préstamo', 'Archivado')),
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_tipo_documento) REFERENCES tipos_documentales(id) ON DELETE RESTRICT
   );
 
-  CREATE TABLE IF NOT EXISTS received_documents (
+  CREATE TABLE IF NOT EXISTS documentos_recibidos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    consecutive TEXT NOT NULL UNIQUE,
-    received_date TEXT NOT NULL,
-    delivery_date TEXT NOT NULL DEFAULT '',
-    dependency_id INTEGER NOT NULL,
-    document_type_id INTEGER NOT NULL,
-    classification_group TEXT NOT NULL DEFAULT 'General' CHECK(classification_group IN ('Contabilidad', 'Históricos', 'Grados', 'General')),
-    classification_sub TEXT NOT NULL DEFAULT '',
-    accounting_category TEXT NOT NULL DEFAULT '',
-    accounting_category_id INTEGER,
-    title TEXT NOT NULL,
-    person_name TEXT NOT NULL DEFAULT '',
-    person_identification TEXT NOT NULL DEFAULT '',
-    delivered_by TEXT NOT NULL,
-    received_by TEXT NOT NULL,
-    quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 1),
-    folder_id INTEGER,
-    status TEXT NOT NULL DEFAULT 'Recibido' CHECK(status IN ('Recibido', 'Clasificado', 'Archivado', 'Con novedad')),
-    observations TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE RESTRICT,
-    FOREIGN KEY (document_type_id) REFERENCES document_types(id) ON DELETE RESTRICT,
-    FOREIGN KEY (accounting_category_id) REFERENCES document_types(id) ON DELETE SET NULL,
-    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
+    consecutivo TEXT NOT NULL UNIQUE,
+    fecha_recepcion TEXT NOT NULL,
+    fecha_entrega TEXT NOT NULL DEFAULT '',
+    id_dependencia INTEGER NOT NULL,
+    id_tipo_documento INTEGER NOT NULL,
+    grupo_clasificacion TEXT NOT NULL DEFAULT 'General' CHECK(grupo_clasificacion IN ('Contabilidad', 'Históricos', 'Grados', 'General')),
+    subclasificacion TEXT NOT NULL DEFAULT '',
+    categoria_contable TEXT NOT NULL DEFAULT '',
+    id_categoria_contable INTEGER,
+    titulo TEXT NOT NULL,
+    nombre_persona TEXT NOT NULL DEFAULT '',
+    identificacion_persona TEXT NOT NULL DEFAULT '',
+    entregado_por TEXT NOT NULL,
+    recibido_por TEXT NOT NULL,
+    cantidad INTEGER NOT NULL DEFAULT 1 CHECK(cantidad >= 1),
+    id_carpeta INTEGER,
+    estado TEXT NOT NULL DEFAULT 'Recibido' CHECK(estado IN ('Recibido', 'Clasificado', 'Archivado', 'Con novedad')),
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_tipo_documento) REFERENCES tipos_documentales(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_categoria_contable) REFERENCES tipos_documentales(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE SET NULL
   );
 
-  CREATE TABLE IF NOT EXISTS historical_records (
+  CREATE TABLE IF NOT EXISTS registros_historicos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL,
-    period_year TEXT NOT NULL DEFAULT '',
-    record_date TEXT NOT NULL DEFAULT '',
-    dependency_id INTEGER NOT NULL,
-    document_type_id INTEGER NOT NULL,
-    person_name TEXT NOT NULL DEFAULT '',
-    person_identification TEXT NOT NULL DEFAULT '',
-    folder_id INTEGER,
-    box_id INTEGER,
-    shelf_id INTEGER,
-    conservation_status TEXT NOT NULL DEFAULT 'Bueno' CHECK(conservation_status IN ('Bueno', 'Regular', 'Delicado', 'Restauración')),
-    description TEXT NOT NULL DEFAULT '',
-    observations TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE RESTRICT,
-    FOREIGN KEY (document_type_id) REFERENCES document_types(id) ON DELETE RESTRICT,
-    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL,
-    FOREIGN KEY (box_id) REFERENCES boxes(id) ON DELETE SET NULL,
-    FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE SET NULL
+    codigo TEXT NOT NULL UNIQUE,
+    titulo TEXT NOT NULL,
+    periodo_anio TEXT NOT NULL DEFAULT '',
+    fecha_registro TEXT NOT NULL DEFAULT '',
+    id_dependencia INTEGER NOT NULL,
+    id_tipo_documento INTEGER NOT NULL,
+    nombre_persona TEXT NOT NULL DEFAULT '',
+    identificacion_persona TEXT NOT NULL DEFAULT '',
+    id_carpeta INTEGER,
+    id_caja INTEGER,
+    id_estante INTEGER,
+    estado_conservacion TEXT NOT NULL DEFAULT 'Bueno' CHECK(estado_conservacion IN ('Bueno', 'Regular', 'Delicado', 'Restauración')),
+    descripcion TEXT NOT NULL DEFAULT '',
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_tipo_documento) REFERENCES tipos_documentales(id) ON DELETE RESTRICT,
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_caja) REFERENCES cajas(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_estante) REFERENCES estantes(id) ON DELETE SET NULL
   );
 
-  CREATE TABLE IF NOT EXISTS borrowers (
+  CREATE TABLE IF NOT EXISTS responsables_prestamo (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    identification TEXT NOT NULL UNIQUE,
-    role_position TEXT NOT NULL DEFAULT '',
-    dependency_id INTEGER,
-    phone TEXT NOT NULL DEFAULT '',
-    email TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE SET NULL
+    nombre_completo TEXT NOT NULL,
+    identificacion TEXT NOT NULL UNIQUE,
+    cargo TEXT NOT NULL DEFAULT '',
+    id_dependencia INTEGER,
+    telefono TEXT NOT NULL DEFAULT '',
+    correo_electronico TEXT NOT NULL DEFAULT '',
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    observaciones TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE SET NULL
   );
 
-  CREATE TABLE IF NOT EXISTS loans (
+  CREATE TABLE IF NOT EXISTS prestamos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    consecutive TEXT NOT NULL UNIQUE,
-    borrower_id INTEGER NOT NULL,
-    request_date TEXT NOT NULL,
-    delivery_date TEXT NOT NULL DEFAULT '',
-    due_date TEXT NOT NULL,
-    return_date TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Solicitado' CHECK(status IN ('Solicitado', 'En préstamo', 'Devuelto', 'Cancelado')),
-    purpose TEXT NOT NULL DEFAULT '',
-    observations TEXT NOT NULL DEFAULT '',
-    return_observations TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (borrower_id) REFERENCES borrowers(id) ON DELETE RESTRICT
+    consecutivo TEXT NOT NULL UNIQUE,
+    id_responsable INTEGER NOT NULL,
+    fecha_solicitud TEXT NOT NULL,
+    fecha_entrega TEXT NOT NULL DEFAULT '',
+    fecha_vencimiento TEXT NOT NULL,
+    fecha_devolucion TEXT NOT NULL DEFAULT '',
+    estado TEXT NOT NULL DEFAULT 'Solicitado' CHECK(estado IN ('Solicitado', 'En préstamo', 'Devuelto', 'Cancelado')),
+    motivo TEXT NOT NULL DEFAULT '',
+    observaciones TEXT NOT NULL DEFAULT '',
+    observaciones_devolucion TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_responsable) REFERENCES responsables_prestamo(id) ON DELETE RESTRICT
   );
 
-  CREATE TABLE IF NOT EXISTS loan_items (
+  CREATE TABLE IF NOT EXISTS elementos_prestamo (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    loan_id INTEGER NOT NULL,
-    item_type TEXT NOT NULL CHECK(item_type IN ('folder', 'expediente')),
-    folder_id INTEGER,
-    expediente_id INTEGER,
-    item_label TEXT NOT NULL DEFAULT '',
-    CHECK(NOT (folder_id IS NOT NULL AND expediente_id IS NOT NULL)),
-    FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE CASCADE,
-    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL,
-    FOREIGN KEY (expediente_id) REFERENCES expedientes(id) ON DELETE SET NULL
+    id_prestamo INTEGER NOT NULL,
+    tipo_elemento TEXT NOT NULL CHECK(tipo_elemento IN ('carpeta', 'expediente')),
+    id_carpeta INTEGER,
+    id_expediente INTEGER,
+    etiqueta_elemento TEXT NOT NULL DEFAULT '',
+    CHECK(NOT (id_carpeta IS NOT NULL AND id_expediente IS NOT NULL)),
+    FOREIGN KEY (id_prestamo) REFERENCES prestamos(id) ON DELETE CASCADE,
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_expediente) REFERENCES expedientes(id) ON DELETE SET NULL
   );
 
-  CREATE TABLE IF NOT EXISTS students (
+  CREATE TABLE IF NOT EXISTS estudiantes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    id_type TEXT NOT NULL DEFAULT 'TI' CHECK(id_type IN ('TI', 'RC', 'CC', 'CE', 'NUIP', 'Otro')),
-    identification TEXT NOT NULL UNIQUE,
-    grade TEXT NOT NULL DEFAULT '1A',
-    school_year INTEGER NOT NULL DEFAULT 2027,
-    guardian_name TEXT NOT NULL DEFAULT '',
-    guardian_phone TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Activo' CHECK(status IN ('Activo', 'Egresado', 'Retirado')),
-    folder_id INTEGER,
-    observations TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
+    nombre_completo TEXT NOT NULL,
+    tipo_identificacion TEXT NOT NULL DEFAULT 'TI' CHECK(tipo_identificacion IN ('TI', 'RC', 'CC', 'CE', 'NUIP', 'Otro')),
+    identificacion TEXT NOT NULL UNIQUE,
+    grado TEXT NOT NULL DEFAULT '1A',
+    anio_lectivo INTEGER NOT NULL DEFAULT 2027,
+    nombre_acudiente TEXT NOT NULL DEFAULT '',
+    telefono_acudiente TEXT NOT NULL DEFAULT '',
+    estado TEXT NOT NULL DEFAULT 'Activo' CHECK(estado IN ('Activo', 'Egresado', 'Retirado')),
+    id_carpeta INTEGER,
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE SET NULL
   );
 
-  CREATE TABLE IF NOT EXISTS student_pdfs (
+  CREATE TABLE IF NOT EXISTS pdfs_estudiantes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    student_id INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    original_filename TEXT NOT NULL,
-    stored_filename TEXT NOT NULL,
-    file_size INTEGER NOT NULL DEFAULT 0 CHECK(file_size >= 0),
-    notes TEXT NOT NULL DEFAULT '',
-    uploaded_by TEXT NOT NULL DEFAULT '',
-    uploaded_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+    id_estudiante INTEGER NOT NULL,
+    titulo TEXT NOT NULL,
+    nombre_archivo_original TEXT NOT NULL,
+    nombre_archivo_guardado TEXT NOT NULL,
+    tamano_archivo INTEGER NOT NULL DEFAULT 0 CHECK(tamano_archivo >= 0),
+    observaciones TEXT NOT NULL DEFAULT '',
+    cargado_por TEXT NOT NULL DEFAULT '',
+    fecha_carga TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_estudiante) REFERENCES estudiantes(id) ON DELETE CASCADE
   );
 
-  CREATE TABLE IF NOT EXISTS movements (
+  CREATE TABLE IF NOT EXISTS movimientos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    movement_date TEXT NOT NULL DEFAULT (date('now', 'localtime')),
-    movement_type TEXT NOT NULL,
-    note_type TEXT NOT NULL DEFAULT '' CHECK(note_type IN ('', 'Observación', 'Novedad', 'Incidente', 'Actualización')),
-    entity_type TEXT NOT NULL,
-    entity_id INTEGER,
-    entity_code TEXT NOT NULL DEFAULT '',
-    entity_title TEXT NOT NULL DEFAULT '',
-    dependency_id INTEGER,
-    user_id INTEGER,
-    responsible_name TEXT NOT NULL DEFAULT '',
-    details TEXT NOT NULL DEFAULT '',
-    user_name TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (dependency_id) REFERENCES dependencies(id) ON DELETE SET NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    fecha_movimiento TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+    tipo_movimiento TEXT NOT NULL,
+    tipo_nota TEXT NOT NULL DEFAULT '' CHECK(tipo_nota IN ('', 'Observación', 'Novedad', 'Incidente', 'Actualización')),
+    tipo_entidad TEXT NOT NULL,
+    id_entidad INTEGER,
+    codigo_entidad TEXT NOT NULL DEFAULT '',
+    titulo_entidad TEXT NOT NULL DEFAULT '',
+    id_dependencia INTEGER,
+    id_usuario INTEGER,
+    nombre_responsable TEXT NOT NULL DEFAULT '',
+    detalles TEXT NOT NULL DEFAULT '',
+    nombre_usuario TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE SET NULL
   );
 
-  CREATE INDEX IF NOT EXISTS idx_document_types_category ON document_types(category_type);
-  CREATE INDEX IF NOT EXISTS idx_boxes_shelf ON boxes(shelf_id);
-  CREATE INDEX IF NOT EXISTS idx_folders_box ON folders(box_id);
-  CREATE INDEX IF NOT EXISTS idx_folders_dep ON folders(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_folders_doc_type ON folders(document_type_id);
-  CREATE INDEX IF NOT EXISTS idx_folders_status ON folders(status);
-  CREATE INDEX IF NOT EXISTS idx_expedientes_folder ON expedientes(folder_id);
-  CREATE INDEX IF NOT EXISTS idx_expedientes_dep ON expedientes(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_expedientes_status ON expedientes(status);
-  CREATE INDEX IF NOT EXISTS idx_received_docs_dep ON received_documents(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_received_docs_date ON received_documents(received_date);
-  CREATE INDEX IF NOT EXISTS idx_received_docs_folder ON received_documents(folder_id);
-  CREATE INDEX IF NOT EXISTS idx_received_docs_status ON received_documents(status);
-  CREATE INDEX IF NOT EXISTS idx_historical_dep ON historical_records(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_historical_folder ON historical_records(folder_id);
-  CREATE INDEX IF NOT EXISTS idx_borrowers_dep ON borrowers(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_loans_status ON loans(status);
-  CREATE INDEX IF NOT EXISTS idx_loans_borrower ON loans(borrower_id);
-  CREATE INDEX IF NOT EXISTS idx_loans_due_date ON loans(due_date);
-  CREATE INDEX IF NOT EXISTS idx_loan_items_loan ON loan_items(loan_id);
-  CREATE INDEX IF NOT EXISTS idx_loan_items_folder ON loan_items(folder_id);
-  CREATE INDEX IF NOT EXISTS idx_loan_items_exp ON loan_items(expediente_id);
-  CREATE INDEX IF NOT EXISTS idx_students_grade ON students(grade);
-  CREATE INDEX IF NOT EXISTS idx_students_folder ON students(folder_id);
-  CREATE INDEX IF NOT EXISTS idx_student_pdfs_student ON student_pdfs(student_id);
-  CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(movement_date);
-  CREATE INDEX IF NOT EXISTS idx_movements_entity ON movements(entity_type, entity_id);
-  CREATE INDEX IF NOT EXISTS idx_movements_dep ON movements(dependency_id);
-  CREATE INDEX IF NOT EXISTS idx_movements_type ON movements(movement_type);
+  CREATE INDEX IF NOT EXISTS idx_tipos_documentales_categoria ON tipos_documentales(tipo_categoria);
+  CREATE INDEX IF NOT EXISTS idx_cajas_estante ON cajas(id_estante);
+  CREATE INDEX IF NOT EXISTS idx_carpetas_caja ON carpetas(id_caja);
+  CREATE INDEX IF NOT EXISTS idx_carpetas_dependencia ON carpetas(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_carpetas_tipo_doc ON carpetas(id_tipo_documento);
+  CREATE INDEX IF NOT EXISTS idx_carpetas_estado ON carpetas(estado);
+  CREATE INDEX IF NOT EXISTS idx_carpetas_cat_contable ON carpetas(categoria_contable);
+  CREATE INDEX IF NOT EXISTS idx_expedientes_carpeta ON expedientes(id_carpeta);
+  CREATE INDEX IF NOT EXISTS idx_expedientes_dependencia ON expedientes(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_expedientes_estado ON expedientes(estado);
+  CREATE INDEX IF NOT EXISTS idx_documentos_dependencia ON documentos_recibidos(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_documentos_fecha_recepcion ON documentos_recibidos(fecha_recepcion);
+  CREATE INDEX IF NOT EXISTS idx_documentos_carpeta ON documentos_recibidos(id_carpeta);
+  CREATE INDEX IF NOT EXISTS idx_documentos_estado ON documentos_recibidos(estado);
+  CREATE INDEX IF NOT EXISTS idx_documentos_cat_contable ON documentos_recibidos(categoria_contable);
+  CREATE INDEX IF NOT EXISTS idx_historicos_dependencia ON registros_historicos(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_historicos_carpeta ON registros_historicos(id_carpeta);
+  CREATE INDEX IF NOT EXISTS idx_responsables_dependencia ON responsables_prestamo(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_prestamos_estado ON prestamos(estado);
+  CREATE INDEX IF NOT EXISTS idx_prestamos_responsable ON prestamos(id_responsable);
+  CREATE INDEX IF NOT EXISTS idx_prestamos_vencimiento ON prestamos(fecha_vencimiento);
+  CREATE INDEX IF NOT EXISTS idx_elementos_prestamo_prestamo ON elementos_prestamo(id_prestamo);
+  CREATE INDEX IF NOT EXISTS idx_elementos_prestamo_carpeta ON elementos_prestamo(id_carpeta);
+  CREATE INDEX IF NOT EXISTS idx_elementos_prestamo_expediente ON elementos_prestamo(id_expediente);
+  CREATE INDEX IF NOT EXISTS idx_estudiantes_grado ON estudiantes(grado);
+  CREATE INDEX IF NOT EXISTS idx_estudiantes_carpeta ON estudiantes(id_carpeta);
+  CREATE INDEX IF NOT EXISTS idx_pdfs_estudiantes_estudiante ON pdfs_estudiantes(id_estudiante);
+  CREATE INDEX IF NOT EXISTS idx_movimientos_fecha ON movimientos(fecha_movimiento);
+  CREATE INDEX IF NOT EXISTS idx_movimientos_entidad ON movimientos(tipo_entidad, id_entidad);
+  CREATE INDEX IF NOT EXISTS idx_movimientos_dependencia ON movimientos(id_dependencia);
+  CREATE INDEX IF NOT EXISTS idx_movimientos_tipo ON movimientos(tipo_movimiento);
 `;
 
 function getTableNames() {
@@ -339,27 +375,24 @@ function getColumnNames(tableName) {
   return new Set(db.prepare(`PRAGMA table_info("${tableName}")`).all().map((r) => r.name));
 }
 
-function needsSchemaMigration(tables) {
+function needsSpanishMigration(tables) {
   if (tables.size === 0) return false;
-  if (tables.has('accounting_categories') || tables.has('document_notes') || tables.has('files_expedientes')) {
-    return true;
-  }
-  if (tables.has('document_types') && !getColumnNames('document_types').has('category_type')) return true;
-  if (tables.has('boxes') && getColumnNames('boxes').has('notes')) return true;
-  if (tables.has('loan_items') && getColumnNames('loan_items').has('condition_notes')) return true;
-  if (tables.has('student_pdfs') && getColumnNames('student_pdfs').has('mime_type')) return true;
-  if (tables.has('movements')) {
-    const movCols = getColumnNames('movements');
-    if (!movCols.has('note_type') || !movCols.has('user_id')) return true;
-  }
+  const legacyEnglishTables = [
+    'users', 'dependencies', 'document_types', 'accounting_units', 'accounting_categories',
+    'shelves', 'boxes', 'folders', 'files_expedientes', 'received_documents',
+    'historical_records', 'borrowers', 'loans', 'loan_items',
+    'students', 'student_pdfs', 'movements', 'document_notes'
+  ];
+  if (legacyEnglishTables.some((t) => tables.has(t))) return true;
+  if (tables.has('expedientes') && getColumnNames('expedientes').has('folder_id')) return true;
   return false;
 }
 
-function migrateLegacySchema(existingTables) {
+function migrateLegacyEnglishToSpanish(existingTables) {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
   try {
-    // Drop custom indexes so names never conflict
+    // Eliminar índices previos para recrearlos con nombres en español
     const customIndexes = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
     ).all();
@@ -367,124 +400,116 @@ function migrateLegacySchema(existingTables) {
       db.exec(`DROP INDEX IF EXISTS "${idx.name}";`);
     }
 
-    // Rename all existing user tables to __legacy_*
+    // Renombrar todas las tablas existentes temporalmente a __anterior_*
     const legacyTables = new Set();
     for (const tbl of existingTables) {
-      const legacyName = `__legacy_${tbl}`;
-      db.exec(`ALTER TABLE "${tbl}" RENAME TO "${legacyName}";`);
+      db.exec(`ALTER TABLE "${tbl}" RENAME TO "__anterior_${tbl}";`);
       legacyTables.add(tbl);
     }
 
-    // Create the optimized schema
-    db.exec(OPTIMIZED_SCHEMA_SQL);
+    // Crear el esquema estandarizado en español
+    db.exec(ESQUEMA_ESPANOL_SQL);
 
-    // 1. users
+    // 1. usuarios
     if (legacyTables.has('users')) {
-      const uCols = getColumnNames('__legacy_users');
-      const emailExpr = uCols.has('email') ? 'email' : "''";
-      const tvExpr = uCols.has('token_version') ? 'token_version' : '1';
-      const prefExpr = uCols.has('preferences') ? 'preferences' : `'{"theme":"light","density":"comfortable"}'`;
+      const c = getColumnNames('__anterior_users');
+      const emailExpr = c.has('email') ? 'email' : "''";
+      const tvExpr = c.has('token_version') ? 'token_version' : '1';
+      const prefExpr = c.has('preferences') ? 'preferences' : `'{"theme":"light","density":"comfortable"}'`;
       db.exec(`
-        INSERT INTO users (id, username, full_name, email, role, position, password_hash, active, token_version, preferences, created_at)
-        SELECT id, username, full_name, ${emailExpr}, role, position, password_hash, active, ${tvExpr}, ${prefExpr}, created_at
-        FROM __legacy_users;
+        INSERT INTO usuarios (
+          id, nombre_usuario, nombre_completo, correo_electronico, rol, cargo,
+          hash_contrasena, activo, version_token, preferencias, fecha_creacion
+        )
+        SELECT id, username, full_name, ${emailExpr}, role, position,
+          password_hash, active, ${tvExpr}, ${prefExpr}, created_at
+        FROM __anterior_users;
       `);
     }
 
-    // 2. dependencies
+    // 2. dependencias
     if (legacyTables.has('dependencies')) {
       db.exec(`
-        INSERT INTO dependencies (id, code, name, description, active, created_at)
+        INSERT INTO dependencias (id, codigo, nombre, descripcion, activo, fecha_creacion)
         SELECT id, code, name, description, active, created_at
-        FROM __legacy_dependencies;
+        FROM __anterior_dependencies;
       `);
     }
 
-    // 3. document_types + accounting_categories (integrated via category_type)
+    // 3. tipos_documentales (+ accounting_categories si existiera de versiones muy antiguas)
     const acIdMap = new Map();
     if (legacyTables.has('document_types')) {
-      const dtCols = getColumnNames('__legacy_document_types');
-      if (dtCols.has('category_type')) {
-        db.exec(`
-          INSERT INTO document_types (id, code, name, category_type, description, active, created_at)
-          SELECT id, code, name, category_type, description, active, created_at
-          FROM __legacy_document_types;
-        `);
-      } else {
-        db.exec(`
-          INSERT INTO document_types (id, code, name, category_type, description, active, created_at)
-          SELECT id, code, name, 'general', description, active, created_at
-          FROM __legacy_document_types;
-        `);
-      }
+      const c = getColumnNames('__anterior_document_types');
+      const catExpr = c.has('category_type')
+        ? "CASE WHEN category_type = 'accounting' THEN 'contable' ELSE 'general' END"
+        : "'general'";
+      db.exec(`
+        INSERT INTO tipos_documentales (id, codigo, nombre, tipo_categoria, descripcion, activo, fecha_creacion)
+        SELECT id, code, name, ${catExpr}, description, active, created_at
+        FROM __anterior_document_types;
+      `);
     }
     if (legacyTables.has('accounting_categories')) {
-      const oldAcRows = db.prepare('SELECT * FROM __legacy_accounting_categories ORDER BY id ASC').all();
-      const insertAc = db.prepare(`
-        INSERT INTO document_types (code, name, category_type, description, active, created_at)
-        VALUES (?, ?, 'accounting', ?, ?, ?)
+      const oldAcRows = db.prepare('SELECT * FROM __anterior_accounting_categories ORDER BY id ASC').all();
+      const insAc = db.prepare(`
+        INSERT INTO tipos_documentales (codigo, nombre, tipo_categoria, descripcion, activo, fecha_creacion)
+        VALUES (?, ?, 'contable', ?, ?, ?)
       `);
       for (const ac of oldAcRows) {
-        const res = insertAc.run(ac.code, ac.name, ac.description || '', ac.active ?? 1, ac.created_at);
+        const res = insAc.run(ac.code, ac.name, ac.description || '', ac.active ?? 1, ac.created_at);
         acIdMap.set(ac.id, Number(res.lastInsertRowid));
       }
     }
 
-    // 3b. accounting_units
+    // 4. unidades_contables
     if (legacyTables.has('accounting_units')) {
       db.exec(`
-        INSERT INTO accounting_units (id, name, description, active, created_at)
+        INSERT INTO unidades_contables (id, nombre, descripcion, activo, fecha_creacion)
         SELECT id, name, description, active, created_at
-        FROM __legacy_accounting_units;
+        FROM __anterior_accounting_units;
       `);
     }
 
-    // 4. shelves
+    // 5. estantes
     if (legacyTables.has('shelves')) {
       db.exec(`
-        INSERT INTO shelves (id, code, name, location_area, levels, notes, created_at)
+        INSERT INTO estantes (id, codigo, nombre, area_ubicacion, niveles, observaciones, fecha_creacion)
         SELECT id, code, name, location_area, CASE WHEN levels < 1 THEN 1 ELSE levels END, notes, created_at
-        FROM __legacy_shelves;
+        FROM __anterior_shelves;
       `);
     }
 
-    // 5. boxes (consolidate unused notes into description if non-empty)
+    // 6. cajas
     if (legacyTables.has('boxes')) {
-      const boxCols = getColumnNames('__legacy_boxes');
-      if (boxCols.has('notes')) {
-        db.exec(`
-          INSERT INTO boxes (id, code, shelf_id, level_label, max_folders, description, created_at)
-          SELECT id, code, shelf_id, level_label,
-            CASE WHEN max_folders < 1 THEN 1 ELSE max_folders END,
-            CASE
-              WHEN TRIM(COALESCE(notes, '')) != '' AND TRIM(COALESCE(description, '')) != '' THEN description || ' — ' || notes
-              WHEN TRIM(COALESCE(notes, '')) != '' THEN notes
-              ELSE COALESCE(description, '')
-            END,
-            created_at
-          FROM __legacy_boxes;
-        `);
-      } else {
-        db.exec(`
-          INSERT INTO boxes (id, code, shelf_id, level_label, max_folders, description, created_at)
-          SELECT id, code, shelf_id, level_label, CASE WHEN max_folders < 1 THEN 1 ELSE max_folders END, description, created_at
-          FROM __legacy_boxes;
-        `);
-      }
+      const c = getColumnNames('__anterior_boxes');
+      const descExpr = c.has('notes')
+        ? `CASE
+             WHEN TRIM(COALESCE(notes, '')) != '' AND TRIM(COALESCE(description, '')) != '' THEN description || ' — ' || notes
+             WHEN TRIM(COALESCE(notes, '')) != '' THEN notes
+             ELSE COALESCE(description, '')
+           END`
+        : "COALESCE(description, '')";
+      db.exec(`
+        INSERT INTO cajas (id, codigo, id_estante, etiqueta_nivel, maximo_carpetas, descripcion, fecha_creacion)
+        SELECT id, code, shelf_id, level_label,
+          CASE WHEN max_folders < 1 THEN 1 ELSE max_folders END,
+          ${descExpr}, created_at
+        FROM __anterior_boxes;
+      `);
     }
 
-    // 6. folders (remap accounting_category_id if accounting_categories was merged)
+    // 7. carpetas
     if (legacyTables.has('folders')) {
-      const fCols = getColumnNames('__legacy_folders');
-      const acCodeByNewId = new Map(
-        db.prepare("SELECT id, code FROM document_types WHERE category_type = 'accounting'").all().map((r) => [r.id, r.code])
+      const fCols = getColumnNames('__anterior_folders');
+      const acCodeById = new Map(
+        db.prepare("SELECT id, codigo FROM tipos_documentales WHERE tipo_categoria = 'contable'").all().map((r) => [r.id, r.codigo])
       );
-      const oldFolders = db.prepare('SELECT * FROM __legacy_folders ORDER BY id ASC').all();
+      const oldFolders = db.prepare('SELECT * FROM __anterior_folders ORDER BY id ASC').all();
       const insFolder = db.prepare(`
-        INSERT INTO folders (
-          id, code, name, box_id, dependency_id, document_type_id,
-          classification_group, classification_sub, accounting_category, accounting_category_id,
-          year, folios_count, status, notes, created_by, created_at, updated_at
+        INSERT INTO carpetas (
+          id, codigo, nombre, id_caja, id_dependencia, id_tipo_documento,
+          grupo_clasificacion, subclasificacion, categoria_contable, id_categoria_contable,
+          anio, cantidad_folios, estado, observaciones, creado_por, fecha_creacion, fecha_actualizacion
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const f of oldFolders) {
@@ -493,7 +518,7 @@ function migrateLegacySchema(existingTables) {
           : null;
         const acText = fCols.has('accounting_category') && f.accounting_category
           ? f.accounting_category
-          : (mappedAc != null ? (acCodeByNewId.get(mappedAc) || '') : '');
+          : (mappedAc != null ? (acCodeById.get(mappedAc) || '') : '');
         const group = CLASSIFICATION_GROUPS.includes(f.classification_group) ? f.classification_group : 'General';
         insFolder.run(
           f.id, f.code, f.name, f.box_id, f.dependency_id, f.document_type_id,
@@ -504,18 +529,18 @@ function migrateLegacySchema(existingTables) {
       }
     }
 
-    // 7. expedientes (from files_expedientes or expedientes)
-    const expLegacy = legacyTables.has('files_expedientes')
-      ? '__legacy_files_expedientes'
-      : legacyTables.has('expedientes')
-        ? '__legacy_expedientes'
+    // 8. expedientes
+    const expLegacy = legacyTables.has('expedientes')
+      ? '__anterior_expedientes'
+      : legacyTables.has('files_expedientes')
+        ? '__anterior_files_expedientes'
         : null;
     if (expLegacy) {
       db.exec(`
         INSERT INTO expedientes (
-          id, code, name, folder_id, subject_name, subject_id_number,
-          dependency_id, document_type_id, document_date, folios_count,
-          status, notes, created_by, created_at, updated_at
+          id, codigo, nombre, id_carpeta, nombre_titular, identificacion_titular,
+          id_dependencia, id_tipo_documento, fecha_documento, cantidad_folios,
+          estado, observaciones, creado_por, fecha_creacion, fecha_actualizacion
         )
         SELECT id, code, name, folder_id, subject_name, subject_id_number,
           dependency_id, document_type_id, document_date,
@@ -525,19 +550,19 @@ function migrateLegacySchema(existingTables) {
       `);
     }
 
-    // 8. received_documents (remap accounting_category_id)
+    // 9. documentos_recibidos
     if (legacyTables.has('received_documents')) {
-      const rdCols = getColumnNames('__legacy_received_documents');
-      const acCodeByNewId = new Map(
-        db.prepare("SELECT id, code FROM document_types WHERE category_type = 'accounting'").all().map((r) => [r.id, r.code])
+      const rdCols = getColumnNames('__anterior_received_documents');
+      const acCodeById = new Map(
+        db.prepare("SELECT id, codigo FROM tipos_documentales WHERE tipo_categoria = 'contable'").all().map((r) => [r.id, r.codigo])
       );
-      const oldDocs = db.prepare('SELECT * FROM __legacy_received_documents ORDER BY id ASC').all();
+      const oldDocs = db.prepare('SELECT * FROM __anterior_received_documents ORDER BY id ASC').all();
       const insDoc = db.prepare(`
-        INSERT INTO received_documents (
-          id, consecutive, received_date, delivery_date, dependency_id, document_type_id,
-          classification_group, classification_sub, accounting_category, accounting_category_id,
-          title, person_name, person_identification, delivered_by, received_by,
-          quantity, folder_id, status, observations, created_by, created_at, updated_at
+        INSERT INTO documentos_recibidos (
+          id, consecutivo, fecha_recepcion, fecha_entrega, id_dependencia, id_tipo_documento,
+          grupo_clasificacion, subclasificacion, categoria_contable, id_categoria_contable,
+          titulo, nombre_persona, identificacion_persona, entregado_por, recibido_por,
+          cantidad, id_carpeta, estado, observaciones, creado_por, fecha_creacion, fecha_actualizacion
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const d of oldDocs) {
@@ -546,7 +571,7 @@ function migrateLegacySchema(existingTables) {
           : null;
         const acText = rdCols.has('accounting_category') && d.accounting_category
           ? d.accounting_category
-          : (mappedAc != null ? (acCodeByNewId.get(mappedAc) || '') : '');
+          : (mappedAc != null ? (acCodeById.get(mappedAc) || '') : '');
         const group = CLASSIFICATION_GROUPS.includes(d.classification_group) ? d.classification_group : 'General';
         insDoc.run(
           d.id, d.consecutive, d.received_date, d.delivery_date || '', d.dependency_id, d.document_type_id,
@@ -558,13 +583,13 @@ function migrateLegacySchema(existingTables) {
       }
     }
 
-    // 9. historical_records (normalize redundant location hierarchy)
+    // 10. registros_historicos
     if (legacyTables.has('historical_records')) {
       db.exec(`
-        INSERT INTO historical_records (
-          id, code, title, period_year, record_date, dependency_id, document_type_id,
-          person_name, person_identification, folder_id, box_id, shelf_id,
-          conservation_status, description, observations, created_by, created_at, updated_at
+        INSERT INTO registros_historicos (
+          id, codigo, titulo, periodo_anio, fecha_registro, id_dependencia, id_tipo_documento,
+          nombre_persona, identificacion_persona, id_carpeta, id_caja, id_estante,
+          estado_conservacion, descripcion, observaciones, creado_por, fecha_creacion, fecha_actualizacion
         )
         SELECT id, code, title, period_year, record_date, dependency_id, document_type_id,
           person_name, person_identification,
@@ -572,88 +597,90 @@ function migrateLegacySchema(existingTables) {
           CASE WHEN folder_id IS NOT NULL THEN NULL ELSE box_id END,
           CASE WHEN folder_id IS NOT NULL OR box_id IS NOT NULL THEN NULL ELSE shelf_id END,
           conservation_status, description, observations, created_by, created_at, updated_at
-        FROM __legacy_historical_records;
+        FROM __anterior_historical_records;
       `);
     }
 
-    // 10. borrowers
+    // 11. responsables_prestamo
     if (legacyTables.has('borrowers')) {
       db.exec(`
-        INSERT INTO borrowers (
-          id, full_name, identification, role_position, dependency_id,
-          phone, email, active, notes, created_at, updated_at
+        INSERT INTO responsables_prestamo (
+          id, nombre_completo, identificacion, cargo, id_dependencia,
+          telefono, correo_electronico, activo, observaciones, fecha_creacion, fecha_actualizacion
         )
         SELECT id, full_name, identification, role_position, dependency_id,
           phone, email, active, notes, created_at, updated_at
-        FROM __legacy_borrowers;
+        FROM __anterior_borrowers;
       `);
     }
 
-    // 11. loans
+    // 12. prestamos
     if (legacyTables.has('loans')) {
       db.exec(`
-        INSERT INTO loans (
-          id, consecutive, borrower_id, request_date, delivery_date, due_date, return_date,
-          status, purpose, observations, return_observations, created_by, created_at, updated_at
+        INSERT INTO prestamos (
+          id, consecutivo, id_responsable, fecha_solicitud, fecha_entrega, fecha_vencimiento, fecha_devolucion,
+          estado, motivo, observaciones, observaciones_devolucion, creado_por, fecha_creacion, fecha_actualizacion
         )
         SELECT id, consecutive, borrower_id, request_date, delivery_date, due_date, return_date,
           status, purpose, observations, return_observations, created_by, created_at, updated_at
-        FROM __legacy_loans;
+        FROM __anterior_loans;
       `);
     }
 
-    // 12. loan_items (drop unused/redundant columns)
+    // 13. elementos_prestamo
     if (legacyTables.has('loan_items')) {
       db.exec(`
-        INSERT INTO loan_items (id, loan_id, item_type, folder_id, expediente_id, item_label)
-        SELECT id, loan_id, item_type, folder_id, expediente_id, item_label
-        FROM __legacy_loan_items;
+        INSERT INTO elementos_prestamo (id, id_prestamo, tipo_elemento, id_carpeta, id_expediente, etiqueta_elemento)
+        SELECT id, loan_id,
+          CASE WHEN item_type = 'folder' THEN 'carpeta' ELSE item_type END,
+          folder_id, expediente_id, item_label
+        FROM __anterior_loan_items;
       `);
     }
 
-    // 13. students
+    // 14. estudiantes
     if (legacyTables.has('students')) {
       db.exec(`
-        INSERT INTO students (
-          id, full_name, id_type, identification, grade, school_year,
-          guardian_name, guardian_phone, status, folder_id, observations,
-          created_by, created_at, updated_at
+        INSERT INTO estudiantes (
+          id, nombre_completo, tipo_identificacion, identificacion, grado, anio_lectivo,
+          nombre_acudiente, telefono_acudiente, estado, id_carpeta, observaciones,
+          creado_por, fecha_creacion, fecha_actualizacion
         )
         SELECT id, full_name, id_type, identification, grade, school_year,
           guardian_name, guardian_phone, status, folder_id, observations,
           created_by, created_at, updated_at
-        FROM __legacy_students;
+        FROM __anterior_students;
       `);
     }
 
-    // 14. student_pdfs (drop constant mime_type column)
+    // 15. pdfs_estudiantes
     if (legacyTables.has('student_pdfs')) {
       db.exec(`
-        INSERT INTO student_pdfs (
-          id, student_id, title, original_filename, stored_filename,
-          file_size, notes, uploaded_by, uploaded_at
+        INSERT INTO pdfs_estudiantes (
+          id, id_estudiante, titulo, nombre_archivo_original, nombre_archivo_guardado,
+          tamano_archivo, observaciones, cargado_por, fecha_carga
         )
         SELECT id, student_id, title, original_filename, stored_filename,
           CASE WHEN file_size < 0 THEN 0 ELSE file_size END,
           notes, uploaded_by, uploaded_at
-        FROM __legacy_student_pdfs;
+        FROM __anterior_student_pdfs;
       `);
     }
 
-    // 15. movements + document_notes (integrated via note_type + linked user_id)
+    // 16. movimientos (+ document_notes si existiera de versiones muy antiguas)
     const userIdByName = new Map(
-      db.prepare('SELECT id, full_name FROM users').all().map((u) => [u.full_name, u.id])
+      db.prepare('SELECT id, nombre_completo FROM usuarios').all().map((u) => [u.nombre_completo, u.id])
     );
     const VALID_NOTE_TYPES = new Set(['Observación', 'Novedad', 'Incidente', 'Actualización']);
 
     if (legacyTables.has('movements')) {
-      const movCols = getColumnNames('__legacy_movements');
-      const oldMovs = db.prepare('SELECT * FROM __legacy_movements ORDER BY id ASC').all();
+      const movCols = getColumnNames('__anterior_movements');
+      const oldMovs = db.prepare('SELECT * FROM __anterior_movements ORDER BY id ASC').all();
       const insMov = db.prepare(`
-        INSERT INTO movements (
-          id, movement_date, movement_type, note_type, entity_type, entity_id,
-          entity_code, entity_title, dependency_id, user_id, responsible_name,
-          details, user_name, created_at
+        INSERT INTO movimientos (
+          id, fecha_movimiento, tipo_movimiento, tipo_nota, tipo_entidad, id_entidad,
+          codigo_entidad, titulo_entidad, id_dependencia, id_usuario, nombre_responsable,
+          detalles, nombre_usuario, fecha_creacion
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const m of oldMovs) {
@@ -681,14 +708,14 @@ function migrateLegacySchema(existingTables) {
     }
 
     if (legacyTables.has('document_notes')) {
-      const oldNotes = db.prepare('SELECT * FROM __legacy_document_notes ORDER BY id ASC').all();
+      const oldNotes = db.prepare('SELECT * FROM __anterior_document_notes ORDER BY id ASC').all();
       const checkExists = db.prepare(
-        'SELECT 1 FROM movements WHERE entity_type = ? AND entity_id = ? AND note_type != \'\' AND details = ? LIMIT 1'
+        "SELECT 1 FROM movimientos WHERE tipo_entidad = ? AND id_entidad = ? AND tipo_nota != '' AND detalles = ? LIMIT 1"
       );
       const insNoteMov = db.prepare(`
-        INSERT INTO movements (
-          movement_date, movement_type, note_type, entity_type, entity_id,
-          user_id, details, user_name, created_at
+        INSERT INTO movimientos (
+          fecha_movimiento, tipo_movimiento, tipo_nota, tipo_entidad, id_entidad,
+          id_usuario, detalles, nombre_usuario, fecha_creacion
         ) VALUES (?, 'Novedad', ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const n of oldNotes) {
@@ -705,9 +732,9 @@ function migrateLegacySchema(existingTables) {
       }
     }
 
-    // Drop all legacy tables
+    // Eliminar tablas temporales __anterior_*
     for (const tbl of legacyTables) {
-      db.exec(`DROP TABLE IF EXISTS "__legacy_${tbl}";`);
+      db.exec(`DROP TABLE IF EXISTS "__anterior_${tbl}";`);
     }
 
     db.exec('COMMIT;');
@@ -720,93 +747,48 @@ function migrateLegacySchema(existingTables) {
 
   const fkErrors = db.prepare('PRAGMA foreign_key_check;').all();
   if (fkErrors.length > 0) {
-    throw new Error(`Error de integridad referencial tras la migración: ${JSON.stringify(fkErrors)}`);
+    throw new Error(`Error de integridad referencial tras la migración a español: ${JSON.stringify(fkErrors)}`);
   }
-}
-
-function ensureAccountingCategoryTextColumns() {
-  const folderCols = getColumnNames('folders');
-  if (!folderCols.has('accounting_category')) {
-    db.exec("ALTER TABLE folders ADD COLUMN accounting_category TEXT NOT NULL DEFAULT '';");
-    db.exec(`
-      UPDATE folders
-      SET accounting_category = COALESCE(
-        (SELECT dt.code FROM document_types dt WHERE dt.id = folders.accounting_category_id),
-        ''
-      )
-      WHERE accounting_category_id IS NOT NULL;
-    `);
-  }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_folders_acc_cat ON folders(accounting_category);');
-
-  const docCols = getColumnNames('received_documents');
-  if (!docCols.has('accounting_category')) {
-    db.exec("ALTER TABLE received_documents ADD COLUMN accounting_category TEXT NOT NULL DEFAULT '';");
-    db.exec(`
-      UPDATE received_documents
-      SET accounting_category = COALESCE(
-        (SELECT dt.code FROM document_types dt WHERE dt.id = received_documents.accounting_category_id),
-        ''
-      )
-      WHERE accounting_category_id IS NOT NULL;
-    `);
-  }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_received_docs_acc_cat ON received_documents(accounting_category);');
 }
 
 export function resolveAccountingCategory(rawCategory, rawCategoryId = null) {
   const text = typeof rawCategory === 'string' ? rawCategory.trim() : '';
   if (text) {
     const matched = db.prepare(
-      "SELECT id, code FROM document_types WHERE category_type = 'accounting' AND LOWER(code) = LOWER(?)"
+      "SELECT id, codigo FROM tipos_documentales WHERE tipo_categoria = 'contable' AND LOWER(codigo) = LOWER(?)"
     ).get(text);
     return {
-      accounting_category: matched ? matched.code : text,
-      accounting_category_id: matched ? matched.id : null
+      categoria_contable: matched ? matched.codigo : text,
+      id_categoria_contable: matched ? matched.id : null
     };
   }
   if (rawCategoryId) {
     const row = db.prepare(
-      "SELECT id, code FROM document_types WHERE id = ? AND category_type = 'accounting'"
+      "SELECT id, codigo FROM tipos_documentales WHERE id = ? AND tipo_categoria = 'contable'"
     ).get(Number(rawCategoryId));
     if (row) {
-      return { accounting_category: row.code, accounting_category_id: row.id };
+      return { categoria_contable: row.codigo, id_categoria_contable: row.id };
     }
   }
-  return { accounting_category: '', accounting_category_id: null };
-}
-
-function ensureUserSecurityColumns() {
-  const userCols = getColumnNames('users');
-  if (!userCols.has('email')) {
-    db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';");
-  }
-  if (!userCols.has('token_version')) {
-    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;');
-  }
-  if (!userCols.has('preferences')) {
-    db.exec(`ALTER TABLE users ADD COLUMN preferences TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}';`);
-  }
+  return { categoria_contable: '', id_categoria_contable: null };
 }
 
 export function initDatabase() {
   const existingTables = getTableNames();
-  if (needsSchemaMigration(existingTables)) {
-    migrateLegacySchema(existingTables);
+  if (needsSpanishMigration(existingTables)) {
+    migrateLegacyEnglishToSpanish(existingTables);
   } else {
-    db.exec(OPTIMIZED_SCHEMA_SQL);
+    db.exec(ESQUEMA_ESPANOL_SQL);
   }
-  ensureUserSecurityColumns();
-  ensureAccountingCategoryTextColumns();
   seedInstitutionalDefaults();
 }
 
 function seedInstitutionalDefaults() {
-  // 1. Institutional users grounded in Documento 2 (Propuesta 2027)
-  const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+  // 1. Usuarios institucionales iniciales
+  const userCount = db.prepare('SELECT COUNT(*) AS c FROM usuarios').get().c;
   if (userCount === 0) {
     const insertUser = db.prepare(
-      'INSERT INTO users (username, full_name, role, position, password_hash) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO usuarios (nombre_usuario, nombre_completo, rol, cargo, hash_contrasena) VALUES (?, ?, ?, ?, ?)'
     );
     insertUser.run(
       'archivista',
@@ -824,11 +806,11 @@ function seedInstitutionalDefaults() {
     );
   }
 
-  // 2. Dependencies grounded in the institutional context and RF07/RF10
-  const depCount = db.prepare('SELECT COUNT(*) AS c FROM dependencies').get().c;
+  // 2. Dependencias institucionales
+  const depCount = db.prepare('SELECT COUNT(*) AS c FROM dependencias').get().c;
   if (depCount === 0) {
     const insertDep = db.prepare(
-      'INSERT INTO dependencies (code, name, description) VALUES (?, ?, ?)'
+      'INSERT INTO dependencias (codigo, nombre, descripcion) VALUES (?, ?, ?)'
     );
     const deps = [
       ['DEP-ARC', 'Área de Archivo', 'Gestión documental, custodia física, préstamos e inventario del Colegio Los Samanes.'],
@@ -840,11 +822,11 @@ function seedInstitutionalDefaults() {
     for (const d of deps) insertDep.run(...d);
   }
 
-  // 3. Base Document Types (RF10)
-  const dtCount = db.prepare("SELECT COUNT(*) AS c FROM document_types WHERE category_type = 'general'").get().c;
+  // 3. Tipos documentales base (RF10)
+  const dtCount = db.prepare("SELECT COUNT(*) AS c FROM tipos_documentales WHERE tipo_categoria = 'general'").get().c;
   if (dtCount === 0) {
     const insertDt = db.prepare(
-      "INSERT INTO document_types (code, name, category_type, description) VALUES (?, ?, 'general', ?)"
+      "INSERT INTO tipos_documentales (codigo, nombre, tipo_categoria, descripcion) VALUES (?, ?, 'general', ?)"
     );
     const dts = [
       ['TD-RC', 'Recibo de Caja', 'Comprobantes contables de ingresos y recaudos.'],
@@ -858,11 +840,11 @@ function seedInstitutionalDefaults() {
     for (const dt of dts) insertDt.run(...dt);
   }
 
-  // 4. Accounting Categories explicitly specified in RF29 (RC1, RC2, FC1, etc.)
-  const acCount = db.prepare("SELECT COUNT(*) AS c FROM document_types WHERE category_type = 'accounting'").get().c;
+  // 4. Categorías contables de referencia (RF29: RC1, RC2, FC1)
+  const acCount = db.prepare("SELECT COUNT(*) AS c FROM tipos_documentales WHERE tipo_categoria = 'contable'").get().c;
   if (acCount === 0) {
     const insertAc = db.prepare(
-      "INSERT INTO document_types (code, name, category_type, description) VALUES (?, ?, 'accounting', ?)"
+      "INSERT INTO tipos_documentales (codigo, nombre, tipo_categoria, descripcion) VALUES (?, ?, 'contable', ?)"
     );
     const cats = [
       ['RC1', 'Recibo de Caja 1 (RC1)', 'Categoría contable RC1 para separación de documentos de contabilidad.'],
@@ -872,11 +854,11 @@ function seedInstitutionalDefaults() {
     for (const c of cats) insertAc.run(...c);
   }
 
-  // 5. Base Accounting Units (RF07: Samanes, Inversiones, Jardines — extensible by users)
-  const auCount = db.prepare('SELECT COUNT(*) AS c FROM accounting_units').get().c;
+  // 5. Unidades contables base (RF07: Samanes, Inversiones, Jardines — extensible por usuarios)
+  const auCount = db.prepare('SELECT COUNT(*) AS c FROM unidades_contables').get().c;
   if (auCount === 0) {
     const insertAu = db.prepare(
-      'INSERT INTO accounting_units (name, description) VALUES (?, ?)'
+      'INSERT INTO unidades_contables (nombre, descripcion) VALUES (?, ?)'
     );
     const units = [
       ['Samanes', 'Unidad contable principal del Colegio Los Samanes.'],
@@ -899,7 +881,7 @@ export function withTransaction(fn) {
   }
 }
 
-const CONSECUTIVE_TABLES = new Set(['received_documents', 'loans']);
+const CONSECUTIVE_TABLES = new Set(['documentos_recibidos', 'prestamos']);
 
 export function generateConsecutive(table, prefix) {
   if (!CONSECUTIVE_TABLES.has(table)) {
@@ -908,12 +890,12 @@ export function generateConsecutive(table, prefix) {
   const year = new Date().getFullYear();
   const pattern = `${prefix}-${year}-%`;
   const row = db.prepare(
-    `SELECT consecutive FROM ${table} WHERE consecutive LIKE ? ORDER BY id DESC LIMIT 1`
+    `SELECT consecutivo FROM ${table} WHERE consecutivo LIKE ? ORDER BY id DESC LIMIT 1`
   ).get(pattern);
 
   let nextNum = 1;
-  if (row && row.consecutive) {
-    const parts = row.consecutive.split('-');
+  if (row && row.consecutivo) {
+    const parts = row.consecutivo.split('-');
     const parsed = parseInt(parts[parts.length - 1], 10);
     if (!Number.isNaN(parsed)) nextNum = parsed + 1;
   }
@@ -936,9 +918,9 @@ export function logMovement({
 }) {
   const dateVal = movement_date || new Date().toISOString().slice(0, 10);
   const result = db.prepare(`
-    INSERT INTO movements (
-      movement_date, movement_type, note_type, entity_type, entity_id, entity_code,
-      entity_title, dependency_id, user_id, responsible_name, details, user_name
+    INSERT INTO movimientos (
+      fecha_movimiento, tipo_movimiento, tipo_nota, tipo_entidad, id_entidad, codigo_entidad,
+      titulo_entidad, id_dependencia, id_usuario, nombre_responsable, detalles, nombre_usuario
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     dateVal,
@@ -960,11 +942,11 @@ export function logMovement({
 export function formatDbError(err) {
   const msg = String(err?.message || err);
   if (msg.includes('UNIQUE constraint failed')) {
-    if (msg.includes('code')) return 'Ya existe un registro con ese código.';
-    if (msg.includes('consecutive')) return 'Ya existe un registro con ese consecutivo.';
-    if (msg.includes('identification')) return 'Ya existe un registro con ese número de identificación.';
-    if (msg.includes('username')) return 'Ese nombre de usuario ya está registrado.';
-    if (msg.includes('name')) return 'Ya existe un registro con ese nombre.';
+    if (msg.includes('codigo')) return 'Ya existe un registro con ese código.';
+    if (msg.includes('consecutivo')) return 'Ya existe un registro con ese consecutivo.';
+    if (msg.includes('identificacion')) return 'Ya existe un registro con ese número de identificación.';
+    if (msg.includes('nombre_usuario')) return 'Ese nombre de usuario ya está registrado.';
+    if (msg.includes('nombre')) return 'Ya existe un registro con ese nombre.';
     return 'Ya existe un registro con un valor único duplicado.';
   }
   if (msg.includes('FOREIGN KEY constraint failed')) {

@@ -182,23 +182,24 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Sesión no válida o expirada. Inicie sesión nuevamente.' });
   }
 
-  // Validate live account state & token_version (ensures password change invalidates old tokens)
+  // Validar estado activo y versión de token (invalida sesiones tras cambio de contraseña)
   const dbUser = db.prepare(
-    'SELECT id, username, full_name, email, role, position, active, token_version FROM users WHERE id = ?'
+    `SELECT id, nombre_usuario, nombre_completo, correo_electronico, rol, cargo, activo, version_token
+     FROM usuarios WHERE id = ?`
   ).get(payload.id);
 
-  if (!dbUser || !dbUser.active || (Number(dbUser.token_version) || 1) !== (Number(payload.tv) || 1)) {
+  if (!dbUser || !dbUser.activo || (Number(dbUser.version_token) || 1) !== (Number(payload.tv) || 1)) {
     return res.status(401).json({ error: 'Su sesión fue cerrada o expiró. Inicie sesión nuevamente.' });
   }
 
   req.user = {
     id: dbUser.id,
-    username: dbUser.username,
-    full_name: dbUser.full_name,
-    email: dbUser.email,
-    role: dbUser.role,
-    position: dbUser.position,
-    token_version: dbUser.token_version
+    username: dbUser.nombre_usuario,
+    full_name: dbUser.nombre_completo,
+    email: dbUser.correo_electronico,
+    role: dbUser.rol,
+    position: dbUser.cargo,
+    token_version: dbUser.version_token
   };
   next();
 }

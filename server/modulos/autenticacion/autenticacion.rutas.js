@@ -27,17 +27,34 @@ try {
   // fallback to default version
 }
 
+const SELECT_USUARIO_PUBLICO = `
+  id, nombre_usuario AS username, nombre_completo AS full_name,
+  correo_electronico AS email, rol AS role, cargo AS position,
+  activo AS active, fecha_creacion AS created_at, preferencias AS preferences
+`;
+
 function formatSafeUser(row) {
   return {
     id: row.id,
-    username: row.username,
-    full_name: row.full_name,
-    email: row.email || '',
-    role: row.role,
-    position: row.position || '',
-    active: Boolean(row.active),
-    created_at: row.created_at,
-    preferences: parseUserPreferences(row.preferences)
+    username: row.nombre_usuario ?? row.username,
+    full_name: row.nombre_completo ?? row.full_name,
+    email: (row.correo_electronico ?? row.email) || '',
+    role: row.rol ?? row.role,
+    position: (row.cargo ?? row.position) || '',
+    active: Boolean(row.activo ?? row.active),
+    created_at: row.fecha_creacion ?? row.created_at,
+    preferences: parseUserPreferences(row.preferencias ?? row.preferences)
+  };
+}
+
+function toTokenUser(row) {
+  return {
+    id: row.id,
+    username: row.nombre_usuario,
+    full_name: row.nombre_completo,
+    role: row.rol,
+    position: row.cargo,
+    token_version: row.version_token
   };
 }
 
@@ -54,20 +71,20 @@ router.post('/login', (req, res) => {
     return res.status(429).json({ error: rate.message });
   }
 
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(normalizedUser);
-  if (!user || !user.active || !verifyPassword(String(password), user.password_hash)) {
+  const user = db.prepare('SELECT * FROM usuarios WHERE nombre_usuario = ?').get(normalizedUser);
+  if (!user || !user.activo || !verifyPassword(String(password), user.hash_contrasena)) {
     recordAuthFailure(limitKey);
     return res.status(401).json({ error: 'Credenciales incorrectas o usuario inactivo.' });
   }
 
   clearAuthFailures(limitKey);
 
-  // Transparently upgrade legacy scrypt hash to bcrypt (cost 12) on successful login
-  if (isLegacyHash(user.password_hash)) {
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(password)), user.id);
+  // Actualizar hash legado scrypt a bcrypt (costo 12) al iniciar sesión
+  if (isLegacyHash(user.hash_contrasena)) {
+    db.prepare('UPDATE usuarios SET hash_contrasena = ? WHERE id = ?').run(hashPassword(String(password)), user.id);
   }
 
-  const token = createToken(user);
+  const token = createToken(toTokenUser(user));
   res.json({
     token,
     user: formatSafeUser(user)
@@ -75,9 +92,7 @@ router.post('/login', (req, res) => {
 });
 
 router.get('/me', requireAuth, (req, res) => {
-  const user = db.prepare(
-    'SELECT id, username, full_name, email, role, position, active, created_at, preferences FROM users WHERE id = ?'
-  ).get(req.user.id);
+  const user = db.prepare(`SELECT ${SELECT_USUARIO_PUBLICO} FROM usuarios WHERE id = ?`).get(req.user.id);
   if (!user || !user.active) {
     return res.status(401).json({ error: 'Usuario no encontrado o inactivo.' });
   }
@@ -100,12 +115,12 @@ router.post('/change-password', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Debe ingresar y confirmar la nueva contraseña.' });
   }
 
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  if (!user || !user.active) {
+  const user = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(req.user.id);
+  if (!user || !user.activo) {
     return res.status(401).json({ error: 'Usuario no encontrado o inactivo.' });
   }
 
-  if (!verifyPassword(current_password, user.password_hash)) {
+  if (!verifyPassword(current_password, user.hash_contrasena)) {
     recordAuthFailure(limitKey);
     return res.status(400).json({ error: 'La contraseña actual ingresada es incorrecta.' });
   }
@@ -121,16 +136,16 @@ router.post('/change-password', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'La nueva contraseña y su confirmación no coinciden.' });
   }
 
-  if (new_password === current_password || verifyPassword(new_password, user.password_hash)) {
+  if (new_password === current_password || verifyPassword(new_password, user.hash_contrasena)) {
     return res.status(400).json({ error: 'La nueva contraseña debe ser diferente a la contraseña actual.' });
   }
 
   clearAuthFailures(limitKey);
 
   const nextHash = hashPassword(new_password);
-  const nextTokenVersion = (Number(user.token_version) || 1) + 1;
+  const nextTokenVersion = (Number(user.version_token) || 1) + 1;
 
-  db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(
+  db.prepare('UPDATE usuarios SET hash_contrasena = ?, version_token = ? WHERE id = ?').run(
     nextHash,
     nextTokenVersion,
     user.id
@@ -140,14 +155,14 @@ router.post('/change-password', requireAuth, (req, res) => {
     movement_type: 'Seguridad',
     entity_type: 'user',
     entity_id: user.id,
-    entity_code: user.username,
-    entity_title: user.full_name,
+    entity_code: user.nombre_usuario,
+    entity_title: user.nombre_completo,
     user_id: user.id,
     details: 'Contraseña de acceso actualizada por el usuario. Sesiones anteriores invalidadas.',
-    user_name: user.full_name
+    user_name: user.nombre_completo
   });
 
-  const renewedToken = createToken({ ...user, token_version: nextTokenVersion });
+  const renewedToken = createToken({ ...toTokenUser(user), token_version: nextTokenVersion });
   res.json({
     ok: true,
     token: renewedToken,
@@ -165,10 +180,8 @@ router.put('/email', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'El formato del correo electrónico no es válido.' });
   }
 
-  db.prepare('UPDATE users SET email = ? WHERE id = ?').run(rawEmail, req.user.id);
-  const updated = db.prepare(
-    'SELECT id, username, full_name, email, role, position, active, created_at, preferences FROM users WHERE id = ?'
-  ).get(req.user.id);
+  db.prepare('UPDATE usuarios SET correo_electronico = ? WHERE id = ?').run(rawEmail, req.user.id);
+  const updated = db.prepare(`SELECT ${SELECT_USUARIO_PUBLICO} FROM usuarios WHERE id = ?`).get(req.user.id);
 
   logMovement({
     movement_type: 'Actualización Cuenta',
@@ -191,16 +204,16 @@ router.put('/email', requireAuth, (req, res) => {
 // Preferencias personales de visualización del usuario autenticado
 router.put('/preferences', requireAuth, (req, res) => {
   const { theme, density } = req.body || {};
-  const existing = db.prepare('SELECT preferences FROM users WHERE id = ?').get(req.user.id);
+  const existing = db.prepare('SELECT preferencias FROM usuarios WHERE id = ?').get(req.user.id);
   if (!existing) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
-  const current = parseUserPreferences(existing.preferences);
+  const current = parseUserPreferences(existing.preferencias);
   const next = {
     theme: theme === 'dark' || theme === 'light' ? theme : current.theme,
     density: density === 'compact' || density === 'comfortable' ? density : current.density
   };
 
-  db.prepare('UPDATE users SET preferences = ? WHERE id = ?').run(JSON.stringify(next), req.user.id);
+  db.prepare('UPDATE usuarios SET preferencias = ? WHERE id = ?').run(JSON.stringify(next), req.user.id);
   res.json({ preferences: next });
 });
 
@@ -227,7 +240,7 @@ router.get('/system-info', requireAuth, (_req, res) => {
 // Administración de usuarios (restringido a Administrador)
 router.get('/users', requireAuth, requireAdmin, (_req, res) => {
   const users = db
-    .prepare('SELECT id, username, full_name, email, role, position, active, created_at FROM users ORDER BY id ASC')
+    .prepare(`SELECT id, nombre_usuario AS username, nombre_completo AS full_name, correo_electronico AS email, rol AS role, cargo AS position, activo AS active, fecha_creacion AS created_at FROM usuarios ORDER BY id ASC`)
     .all();
   res.json({ users });
 });
@@ -246,7 +259,7 @@ router.post('/users', requireAuth, requireAdmin, (req, res) => {
   }
   try {
     const result = db.prepare(
-      'INSERT INTO users (username, full_name, email, role, position, password_hash) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO usuarios (nombre_usuario, nombre_completo, correo_electronico, rol, cargo, hash_contrasena) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(
       username.trim().toLowerCase(),
       full_name.trim(),
@@ -256,7 +269,7 @@ router.post('/users', requireAuth, requireAdmin, (req, res) => {
       hashPassword(String(password))
     );
     const created = db
-      .prepare('SELECT id, username, full_name, email, role, position, active, created_at FROM users WHERE id = ?')
+      .prepare('SELECT id, nombre_usuario AS username, nombre_completo AS full_name, correo_electronico AS email, rol AS role, cargo AS position, activo AS active, fecha_creacion AS created_at FROM usuarios WHERE id = ?')
       .get(result.lastInsertRowid);
     res.status(201).json({ user: created });
   } catch (err) {
@@ -266,18 +279,18 @@ router.post('/users', requireAuth, requireAdmin, (req, res) => {
 
 router.put('/users/:id', requireAuth, requireAdmin, (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
   const { full_name, email, role, position, active, password } = req.body || {};
-  const nextRole = role && ['Administrador', 'Archivista'].includes(role) ? role : existing.role;
-  const nextActive = typeof active === 'boolean' ? (active ? 1 : 0) : existing.active;
+  const nextRole = role && ['Administrador', 'Archivista'].includes(role) ? role : existing.rol;
+  const nextActive = typeof active === 'boolean' ? (active ? 1 : 0) : existing.activo;
   if (id === req.user.id && nextActive === 0) {
     return res.status(400).json({ error: 'No puede desactivar su propio usuario activo.' });
   }
 
-  let nextHash = existing.password_hash;
-  let nextTokenVersion = Number(existing.token_version) || 1;
+  let nextHash = existing.hash_contrasena;
+  let nextTokenVersion = Number(existing.version_token) || 1;
   if (password) {
     const policy = validatePasswordPolicy(String(password));
     if (!policy.valid) {
@@ -285,25 +298,25 @@ router.put('/users/:id', requireAuth, requireAdmin, (req, res) => {
     }
     nextHash = hashPassword(String(password));
     nextTokenVersion += 1;
-  } else if (nextActive === 0 && existing.active === 1) {
+  } else if (nextActive === 0 && existing.activo === 1) {
     nextTokenVersion += 1;
   }
 
   try {
     db.prepare(
-      'UPDATE users SET full_name = ?, email = ?, role = ?, position = ?, active = ?, password_hash = ?, token_version = ? WHERE id = ?'
+      'UPDATE usuarios SET nombre_completo = ?, correo_electronico = ?, rol = ?, cargo = ?, activo = ?, hash_contrasena = ?, version_token = ? WHERE id = ?'
     ).run(
-      (full_name || existing.full_name).trim(),
-      email !== undefined ? String(email).trim() : (existing.email || ''),
+      (full_name || existing.nombre_completo).trim(),
+      email !== undefined ? String(email).trim() : (existing.correo_electronico || ''),
       nextRole,
-      position !== undefined ? String(position).trim() : existing.position,
+      position !== undefined ? String(position).trim() : existing.cargo,
       nextActive,
       nextHash,
       nextTokenVersion,
       id
     );
     const updated = db
-      .prepare('SELECT id, username, full_name, email, role, position, active, created_at FROM users WHERE id = ?')
+      .prepare('SELECT id, nombre_usuario AS username, nombre_completo AS full_name, correo_electronico AS email, rol AS role, cargo AS position, activo AS active, fecha_creacion AS created_at FROM usuarios WHERE id = ?')
       .get(id);
     res.json({ user: updated });
   } catch (err) {

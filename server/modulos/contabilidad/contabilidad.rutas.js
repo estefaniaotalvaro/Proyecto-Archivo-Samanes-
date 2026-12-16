@@ -98,7 +98,7 @@ router.put('/documents/:id', (req, res) => {
 
 router.delete('/documents/:id', (req, res) => {
   try {
-    db.prepare("DELETE FROM received_documents WHERE id = ? AND classification_group = 'Contabilidad'").run(Number(req.params.id));
+    db.prepare("DELETE FROM documentos_recibidos WHERE id = ? AND grupo_clasificacion = 'Contabilidad'").run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
@@ -142,7 +142,7 @@ router.put('/folders/:id', (req, res) => {
 
 router.delete('/folders/:id', (req, res) => {
   try {
-    db.prepare("DELETE FROM folders WHERE id = ? AND classification_group = 'Contabilidad'").run(Number(req.params.id));
+    db.prepare("DELETE FROM carpetas WHERE id = ? AND grupo_clasificacion = 'Contabilidad'").run(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: formatDbError(err) });
