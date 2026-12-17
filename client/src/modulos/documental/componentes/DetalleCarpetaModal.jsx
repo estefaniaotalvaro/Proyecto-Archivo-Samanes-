@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { Download, Eye, FileText, GraduationCap } from 'lucide-react';
 import { api } from '../../../api.js';
+import { formatBytes } from '../../../constantes.js';
 import Modal from '../../../componentes/Modal.jsx';
 import LocationBadge from '../../../componentes/InsigniaUbicacion.jsx';
 import StatusBadge from '../../../componentes/InsigniaEstado.jsx';
 import LoadingState from '../../../componentes/EstadoCarga.jsx';
+import { VisorPdfPanel } from '../../../componentes/VisorPdfModal.jsx';
 
 export default function FolderDetailModal({ folderId, onClose, notify }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [noteText, setNoteText] = useState('');
+  const [activePdf, setActivePdf] = useState(null);
 
   const loadDetail = async (id) => {
     setLoading(true);
@@ -25,6 +29,7 @@ export default function FolderDetailModal({ folderId, onClose, notify }) {
   };
 
   useEffect(() => {
+    setActivePdf(null);
     if (folderId) {
       loadDetail(folderId);
     } else {
@@ -56,6 +61,13 @@ export default function FolderDetailModal({ folderId, onClose, notify }) {
     >
       {loading || !detail ? (
         <LoadingState message="Cargando detalle de la carpeta..." />
+      ) : activePdf ? (
+        <VisorPdfPanel
+          pdf={activePdf}
+          studentName={activePdf.student_name || detail.students?.[0]?.full_name || detail.folder.name}
+          onBack={() => setActivePdf(null)}
+          backLabel="Volver al detalle de carpeta"
+        />
       ) : (
         <div className="stack-md">
           <div className="detail-banner">
@@ -79,6 +91,84 @@ export default function FolderDetailModal({ folderId, onClose, notify }) {
               <StatusBadge status={detail.folder.status} />
             </div>
           </div>
+
+          {(detail.students || []).length > 0 && (
+            <div>
+              <strong className="text-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <GraduationCap size={15} color="var(--brand-800)" /> Estudiante(s) vinculado(s)
+              </strong>
+              <div className="stack-xs mt-2">
+                {detail.students.map((st) => (
+                  <div key={st.id} className="info-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div>
+                      <strong>{st.full_name}</strong> <span className="mono text-xs text-muted">({st.id_type} {st.identification})</span>
+                      <div className="text-xs text-muted">
+                        Grado {st.grade} • Vigencia {st.school_year}
+                        {st.guardian_name ? ` • Acudiente: ${st.guardian_name}` : ''}
+                        {st.guardian_phone ? ` (${st.guardian_phone})` : ''}
+                      </div>
+                    </div>
+                    <StatusBadge status={st.status} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(detail.studentPdfs || []).length > 0 && (
+            <div>
+              <strong className="text-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <FileText size={15} color="var(--brand-800)" /> Documentos PDF del expediente ({detail.studentPdfs.length})
+              </strong>
+              <div className="stack-xs mt-2">
+                {detail.studentPdfs.map((pdf) => (
+                  <div key={pdf.id} className="pdf-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="text-sm text-strong">{pdf.title}</div>
+                      <small className="text-muted">
+                        {pdf.document_type || 'PDF'} • {formatBytes(pdf.file_size)} • {pdf.uploaded_at}
+                      </small>
+                    </div>
+                    <div className="actions-row-nowrap">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setActivePdf(pdf)}>
+                        <Eye size={13} /> Ver PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => api.downloadPdf(pdf.id, pdf.original_filename).catch((err) => notify(err.message, 'error'))}
+                      >
+                        <Download size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(detail.loanHistory || []).length > 0 && (
+            <div>
+              <strong className="text-sm">Historial de préstamos ({detail.loanHistory.length})</strong>
+              <div className="table-wrap mt-2">
+                <table className="table">
+                  <thead>
+                    <tr><th>Consecutivo</th><th>Responsable</th><th>Entrega / Devolución</th><th>Estado</th></tr>
+                  </thead>
+                  <tbody>
+                    {detail.loanHistory.map((loan) => (
+                      <tr key={loan.id}>
+                        <td className="mono">{loan.consecutive}</td>
+                        <td>{loan.borrower_name}</td>
+                        <td className="text-xs">{loan.delivery_date || loan.request_date}{loan.return_date ? ` → ${loan.return_date}` : ''}</td>
+                        <td><StatusBadge status={loan.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div>
             <strong className="text-sm">Expedientes contenidos ({detail.expedientes.length})</strong>

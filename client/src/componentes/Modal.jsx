@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 
-export default function Modal({ open, onClose, title, wide = false, footer, children }) {
+export default function Modal({ open = true, onClose, title, wide = false, footer, children }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {

@@ -14,14 +14,27 @@ const STATUS_MAP = {
   Cancelado: 'badge-neutral',
   Vencido: 'badge-danger',
   Activo: 'badge-success',
+  Aprobada: 'badge-success',
+  Aprobación: 'badge-success',
+  Activación: 'badge-success',
+  Inactivación: 'badge-danger',
+  Actualización: 'badge-info',
+  Pendiente: 'badge-warning',
+  Rechazada: 'badge-danger',
+  Rechazado: 'badge-danger',
+  Inactivo: 'badge-neutral',
   Egresado: 'badge-brand',
   Retirado: 'badge-neutral',
   Bueno: 'badge-success',
   Regular: 'badge-warning',
   Delicado: 'badge-danger',
   Restauración: 'badge-danger',
-  Administrador: 'badge-leaf',
-  Archivista: 'badge-brand'
+  Archivista: 'badge-brand',
+  Docente: 'badge-info',
+  Coordinador: 'badge-leaf',
+  'Psicólogo': 'badge-brand',
+  Rector: 'badge-leaf',
+  Administrativo: 'badge-neutral'
 };
 
 export default function StatusBadge({ status, overdue = false }) {

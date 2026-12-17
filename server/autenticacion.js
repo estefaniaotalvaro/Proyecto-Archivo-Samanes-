@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
-import { db } from './baseDatos.js';
+import { db, logMovement } from './baseDatos.js';
+import { PERMISOS, getPermissionsForRole, userHasAnyPermission, userHasPermission } from './permisos.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -24,6 +25,14 @@ export function hashPassword(password) {
   return bcrypt.hashSync(String(password), BCRYPT_ROUNDS);
 }
 
+export function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+export function generateSecureToken() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
 export function isLegacyHash(storedHash) {
   return Boolean(storedHash && !storedHash.startsWith('$2'));
 }
@@ -32,7 +41,6 @@ export function verifyPassword(password, storedHash) {
   if (!storedHash || typeof storedHash !== 'string') return false;
   const plain = String(password);
 
-  // bcrypt ($2a$, $2b$, $2y$)
   if (storedHash.startsWith('$2')) {
     try {
       return bcrypt.compareSync(plain, storedHash);
@@ -41,7 +49,7 @@ export function verifyPassword(password, storedHash) {
     }
   }
 
-  // Legacy scrypt format (salt:hex) for seamless backwards compatibility
+  // Compatibilidad con hashes scrypt legados
   if (!storedHash.includes(':')) return false;
   try {
     const [salt, hashHex] = storedHash.split(':');
@@ -86,7 +94,7 @@ export function parseUserPreferences(raw) {
   }
 }
 
-// In-memory brute-force protection (5 failed attempts / 15-minute window)
+// Protección contra fuerza bruta (5 intentos fallidos / ventana de 15 minutos)
 const MAX_AUTH_ATTEMPTS = 5;
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const attemptStore = new Map();
@@ -139,7 +147,7 @@ export function createToken(user) {
     role: user.role,
     position: user.position,
     tv: Number(user.token_version) || 1,
-    exp: Date.now() + 1000 * 60 * 60 * 12 // 12 hours
+    exp: Date.now() + 1000 * 60 * 60 * 12 // 12 horas
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', SECRET_KEY).update(encoded).digest('base64url');
@@ -182,31 +190,74 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Sesión no válida o expirada. Inicie sesión nuevamente.' });
   }
 
-  // Validar estado activo y versión de token (invalida sesiones tras cambio de contraseña)
-  const dbUser = db.prepare(
-    `SELECT id, nombre_usuario, nombre_completo, correo_electronico, rol, cargo, activo, version_token
-     FROM usuarios WHERE id = ?`
-  ).get(payload.id);
+  // Validar estado vigente de la cuenta y versión del token en base de datos
+  const dbUser = db.prepare(`
+    SELECT id, id_funcionario, nombre_usuario, nombre_completo, identificacion, correo_electronico,
+      telefono, rol, cargo, activo, estado_cuenta, version_token
+    FROM usuarios WHERE id = ?
+  `).get(payload.id);
 
-  if (!dbUser || !dbUser.activo || (Number(dbUser.version_token) || 1) !== (Number(payload.tv) || 1)) {
-    return res.status(401).json({ error: 'Su sesión fue cerrada o expiró. Inicie sesión nuevamente.' });
+  if (
+    !dbUser ||
+    !dbUser.activo ||
+    dbUser.estado_cuenta !== 'Activo' ||
+    dbUser.rol === 'Pendiente' ||
+    (Number(dbUser.version_token) || 1) !== (Number(payload.tv) || 1)
+  ) {
+    return res.status(401).json({ error: 'Su sesión fue cerrada, su cuenta no está autorizada o expiró. Inicie sesión nuevamente.' });
   }
 
+  const permissions = getPermissionsForRole(dbUser.rol);
   req.user = {
     id: dbUser.id,
+    staff_id: dbUser.id_funcionario,
     username: dbUser.nombre_usuario,
     full_name: dbUser.nombre_completo,
+    identification: dbUser.identificacion,
     email: dbUser.correo_electronico,
+    phone: dbUser.telefono,
     role: dbUser.rol,
     position: dbUser.cargo,
-    token_version: dbUser.version_token
+    account_status: dbUser.estado_cuenta,
+    token_version: dbUser.version_token,
+    permissions
   };
   next();
 }
 
-export function requireAdmin(req, res, next) {
-  if (!req.user || req.user.role !== 'Administrador') {
-    return res.status(403).json({ error: 'Esta acción requiere permisos de Administrador.' });
+export function requirePermission(...allowedPermissions) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Debe iniciar sesión para acceder a este recurso.' });
+    }
+    if (!userHasAnyPermission(req.user, allowedPermissions)) {
+      try {
+        logMovement({
+          movement_type: 'Acceso Denegado',
+          entity_type: 'user',
+          entity_id: req.user.id,
+          entity_code: req.user.username,
+          entity_title: `${req.method} ${req.originalUrl}`,
+          user_id: req.user.id,
+          details: `Intento de acceso no autorizado por rol ${req.user.role}. Permisos requeridos: ${allowedPermissions.join(', ')}.`,
+          user_name: req.user.full_name
+        });
+      } catch {
+        // evitar que un fallo de bitácora impida responder 403
+      }
+      return res.status(403).json({
+        error: 'Acceso denegado. Su rol institucional no cuenta con permisos para acceder a este módulo o realizar esta acción.'
+      });
+    }
+    next();
+  };
+}
+
+export function requireArchivista(req, res, next) {
+  if (!req.user || !userHasPermission(req.user, PERMISOS.SISTEMA_ADMIN)) {
+    return res.status(403).json({
+      error: 'Acceso denegado. Esta operación está reservada exclusivamente al rol de Archivista.'
+    });
   }
   next();
 }

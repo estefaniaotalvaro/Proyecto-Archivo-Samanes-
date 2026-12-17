@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db, formatDbError } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 import {
   createAccountingDocument,
   createAccountingFolder,
@@ -17,7 +18,7 @@ import {
 } from './contabilidad.servicio.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.CONTABILIDAD_GESTIONAR));
 
 router.get('/summary', (_req, res) => {
   res.json(getAccountingSummary());

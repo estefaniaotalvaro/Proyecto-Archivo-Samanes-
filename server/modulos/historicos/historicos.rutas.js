@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { COLS, db, formatDbError, logMovement } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.HISTORICOS_GESTIONAR));
 
 // RF19, RF23, RF26: Historial de movimientos y trazabilidad documental (Módulo Históricos)
 router.get('/movements', (req, res) => {

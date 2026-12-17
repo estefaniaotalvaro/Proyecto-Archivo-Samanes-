@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { COLS, db, formatDbError } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.PRESTAMOS_GESTIONAR));
 
 // RF05: Consultar información de los responsables del préstamo
 router.get('/', (req, res) => {

@@ -37,6 +37,9 @@ export default function ShelfBoxTab({
                     <td>
                       <div className="mono text-strong text-brand">{s.code}</div>
                       <div>{s.name}</div>
+                      <span className="badge badge-brand" style={{ marginTop: '4px' }}>
+                        {s.category || 'General'}
+                      </span>
                     </td>
                     <td>
                       <div>{s.location_area}</div>

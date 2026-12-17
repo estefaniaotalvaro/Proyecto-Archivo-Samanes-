@@ -23,6 +23,15 @@ import ShelfBoxTab from './componentes/EstantesCajasTab.jsx';
 import FolderDetailModal from './componentes/DetalleCarpetaModal.jsx';
 
 const DOCUMENTAL_GROUPS = ['General', 'Grados'];
+const DEFAULT_DOCUMENTAL_CATEGORIES = [
+  'Académico',
+  'Contabilidad',
+  'Administrativo',
+  'Talento humano',
+  'Matrículas',
+  'Históricos',
+  'General'
+];
 
 export default function InventoryPage({ catalogs, notify }) {
   const [tab, setTab] = useState('hierarchy');
@@ -32,6 +41,8 @@ export default function InventoryPage({ catalogs, notify }) {
   const [allFolders, setAllFolders] = useState([]);
   const [expedientes, setExpedientes] = useState([]);
   const [tree, setTree] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [availableCategories, setAvailableCategories] = useState(DEFAULT_DOCUMENTAL_CATEGORIES);
   const [loading, setLoading] = useState(true);
   const [folderPage, setFolderPage] = useState(1);
   const [expPage, setExpPage] = useState(1);
@@ -46,7 +57,14 @@ export default function InventoryPage({ catalogs, notify }) {
 
   // Modals
   const [shelfModal, setShelfModal] = useState({ open: false, editing: null });
-  const [shelfForm, setShelfForm] = useState({ code: '', name: '', location_area: 'Archivo Central', levels: 5, notes: '' });
+  const [shelfForm, setShelfForm] = useState({
+    code: '',
+    name: '',
+    category: 'General',
+    location_area: 'Archivo Central',
+    levels: 5,
+    notes: ''
+  });
 
   const [boxModal, setBoxModal] = useState({ open: false, editing: null });
   const [boxForm, setBoxForm] = useState({ code: '', shelf_id: '', level_label: 'Nivel 1', max_folders: 10, description: '' });
@@ -102,7 +120,11 @@ export default function InventoryPage({ catalogs, notify }) {
       ]);
       setShelves(shRes.shelves);
       setBoxes(bxRes.boxes);
-      setTree(trRes.tree);
+      setTree(trRes.tree || []);
+      setCategories(trRes.categories || []);
+      if (Array.isArray(trRes.available_categories) && trRes.available_categories.length > 0) {
+        setAvailableCategories(trRes.available_categories);
+      }
       setFolders(flRes.folders);
       setAllFolders(allFlRes.folders);
       setExpedientes(exRes.expedientes);
@@ -120,13 +142,27 @@ export default function InventoryPage({ catalogs, notify }) {
   }, []);
 
   // Shelf handlers
-  const openShelfForm = (editing = null) => {
+  const openShelfForm = (editing = null, defaultCategory = '') => {
     setFormError('');
     setShelfModal({ open: true, editing });
     setShelfForm(
       editing
-        ? { code: editing.code, name: editing.name, location_area: editing.location_area, levels: editing.levels, notes: editing.notes }
-        : { code: '', name: '', location_area: 'Archivo Central', levels: 5, notes: '' }
+        ? {
+            code: editing.code,
+            name: editing.name,
+            category: editing.category || 'General',
+            location_area: editing.location_area,
+            levels: editing.levels,
+            notes: editing.notes || ''
+          }
+        : {
+            code: '',
+            name: '',
+            category: defaultCategory || 'General',
+            location_area: 'Archivo Central',
+            levels: 5,
+            notes: ''
+          }
     );
   };
 
@@ -160,7 +196,7 @@ export default function InventoryPage({ catalogs, notify }) {
   };
 
   // Box handlers
-  const openBoxForm = (editing = null) => {
+  const openBoxForm = (editing = null, defaultShelfId = null) => {
     setFormError('');
     setBoxModal({ open: true, editing });
     setBoxForm(
@@ -174,7 +210,7 @@ export default function InventoryPage({ catalogs, notify }) {
           }
         : {
             code: '',
-            shelf_id: shelves[0]?.id ? String(shelves[0].id) : '',
+            shelf_id: defaultShelfId ? String(defaultShelfId) : (shelves[0]?.id ? String(shelves[0].id) : ''),
             level_label: 'Nivel 1',
             max_folders: 10,
             description: ''
@@ -212,7 +248,7 @@ export default function InventoryPage({ catalogs, notify }) {
   };
 
   // Folder handlers (Documental: General / Grados)
-  const openFolderForm = (editing = null) => {
+  const openFolderForm = (editing = null, defaultBoxId = null) => {
     setFormError('');
     setFolderModal({ open: true, editing });
     setFolderForm(
@@ -233,7 +269,7 @@ export default function InventoryPage({ catalogs, notify }) {
         : {
             code: '',
             name: '',
-            box_id: boxes[0]?.id ? String(boxes[0].id) : '',
+            box_id: defaultBoxId ? String(defaultBoxId) : (boxes[0]?.id ? String(boxes[0].id) : ''),
             dependency_id: catalogs.dependencies[0]?.id ? String(catalogs.dependencies[0].id) : '',
             document_type_id: catalogs.document_types[0]?.id ? String(catalogs.document_types[0].id) : '',
             classification_group: 'General',
@@ -280,7 +316,7 @@ export default function InventoryPage({ catalogs, notify }) {
   };
 
   // Expediente handlers
-  const openExpForm = (editing = null) => {
+  const openExpForm = (editing = null, defaultFolderId = null) => {
     setFormError('');
     setExpModal({ open: true, editing });
     setExpForm(
@@ -301,7 +337,7 @@ export default function InventoryPage({ catalogs, notify }) {
         : {
             code: '',
             name: '',
-            folder_id: allFolders[0]?.id ? String(allFolders[0].id) : '',
+            folder_id: defaultFolderId ? String(defaultFolderId) : (allFolders[0]?.id ? String(allFolders[0].id) : ''),
             subject_name: '',
             subject_id_number: '',
             dependency_id: catalogs.dependencies[0]?.id ? String(catalogs.dependencies[0].id) : '',
@@ -371,7 +407,7 @@ export default function InventoryPage({ catalogs, notify }) {
 
       <div className="tabs">
         <button type="button" className={`tab-btn ${tab === 'hierarchy' ? 'active' : ''}`} onClick={() => setTab('hierarchy')}>
-          <Layers size={15} /> Estantes › Cajas › Carpetas ({shelves.length})
+          <Layers size={15} /> Explorador por Categorías ({categories.length})
         </button>
         <button type="button" className={`tab-btn ${tab === 'folders' ? 'active' : ''}`} onClick={() => setTab('folders')}>
           <Folder size={15} /> Carpetas Documentales ({folders.length})
@@ -390,12 +426,19 @@ export default function InventoryPage({ catalogs, notify }) {
         </div>
       ) : null}
 
-      {/* TAB 1: Hierarchical View */}
+      {/* TAB 1: File-Explorer View grouped by Category */}
       {!loading && tab === 'hierarchy' && (
         <HierarchyTreeTab
+          categories={categories}
           tree={tree}
+          catalogs={catalogs}
           onOpenShelfForm={openShelfForm}
+          onOpenBoxForm={openBoxForm}
+          onOpenFolderForm={openFolderForm}
+          onOpenExpForm={openExpForm}
           onOpenFolderDetail={(id) => setDetailFolderId(id)}
+          onDataChanged={loadAll}
+          notify={notify}
         />
       )}
 
@@ -648,7 +691,26 @@ export default function InventoryPage({ catalogs, notify }) {
           </div>
           <div className="form-field">
             <label className="form-label">Nombre / Identificación <span className="req">*</span></label>
-            <input className="input" placeholder="Ej. Estante Académico" value={shelfForm.name} onChange={(e) => setShelfForm({ ...shelfForm, name: e.target.value })} required />
+            <input className="input" placeholder="Ej. Estante Académico 4C" value={shelfForm.name} onChange={(e) => setShelfForm({ ...shelfForm, name: e.target.value })} required />
+          </div>
+          <div className="form-field span-2">
+            <label className="form-label">Categoría Documental <span className="req">*</span></label>
+            <input
+              className="input"
+              list="documental-categories-list"
+              placeholder="Ej. Académico, Contabilidad, Administrativo..."
+              value={shelfForm.category}
+              onChange={(e) => setShelfForm({ ...shelfForm, category: e.target.value })}
+              required
+            />
+            <datalist id="documental-categories-list">
+              {availableCategories.map((cat) => (
+                <option key={cat} value={cat} />
+              ))}
+            </datalist>
+            <span className="form-hint">
+              Agrupa el estante dentro de su carpeta principal en el explorador (ej. Académico, Contabilidad, Administrativo, Talento humano, Matrículas). Puede escribir una categoría nueva si lo necesita.
+            </span>
           </div>
           <div className="form-field">
             <label className="form-label">Sala / Ubicación</label>

@@ -1,8 +1,20 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { initDatabase } from './baseDatos.js';
+
+// Cargar variables de entorno desde .env si existe (para configuración SMTP, etc.)
+const envPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile(envPath);
+  } catch (err) {
+    console.warn('[Config] No se pudo cargar .env:', err.message);
+  }
+}
+
+import { formatDbError, initDatabase } from './baseDatos.js';
 import authRoutes from './modulos/autenticacion/autenticacion.rutas.js';
+import accessRequestRoutes from './modulos/autenticacion/solicitudes.rutas.js';
 import catalogRoutes from './modulos/documental/catalogos.rutas.js';
 import locationRoutes from './modulos/documental/ubicaciones.rutas.js';
 import inventoryRoutes from './modulos/documental/inventario.rutas.js';
@@ -28,8 +40,9 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, system: 'Sistema de Información del Área de Archivo – Colegio Los Samanes' });
 });
 
-// Transversal: Auth & Users
+// Transversal: Auth, Users & Access Requests
 app.use('/api/auth', authRoutes);
+app.use('/api/access-requests', accessRequestRoutes);
 
 // Módulo A: Gestión Documental
 app.use('/api/catalogs', catalogRoutes);
@@ -63,7 +76,8 @@ if (fs.existsSync(distDir)) {
 // Global error handler
 app.use((err, _req, res, _next) => {
   console.error('[Server Error]', err);
-  res.status(500).json({ error: err?.message || 'Error interno del servidor.' });
+  const status = err?.code === 'ERR_SQLITE_ERROR' && String(err?.message).includes('locked') ? 503 : 500;
+  res.status(status).json({ error: formatDbError(err) || 'Error interno del servidor.' });
 });
 
 app.listen(PORT, () => {

@@ -4,10 +4,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { COLS, UPLOADS_DIR, db, formatDbError, logMovement } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
 router.use(requireAuth);
+
+const canReadStudents = requirePermission(PERMISOS.ESTUDIANTES_CONSULTAR, PERMISOS.ESTUDIANTES_GESTIONAR);
+const canManageStudents = requirePermission(PERMISOS.ESTUDIANTES_GESTIONAR);
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
@@ -18,12 +22,25 @@ const storage = multer.diskStorage({
   }
 });
 
+function decodeOriginalFilename(name) {
+  const raw = String(name || 'documento.pdf');
+  try {
+    if (/[ÃÂ]/.test(raw)) {
+      return Buffer.from(raw, 'latin1').toString('utf8');
+    }
+  } catch {
+    // Mantener nombre original si no aplica
+  }
+  return raw;
+}
+
 const uploadPdf = multer({
   storage,
   limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (file.mimetype === 'application/pdf' || ext === '.pdf') {
+    const validMime = file.mimetype === 'application/pdf' || file.mimetype === 'application/x-pdf' || file.mimetype === 'application/octet-stream';
+    if (ext === '.pdf' && validMime) {
       cb(null, true);
     } else {
       cb(new Error('Solo se permiten archivos en formato PDF (.pdf).'));
@@ -31,8 +48,8 @@ const uploadPdf = multer({
   }
 });
 
-// RF33: Consultar información de los niños
-router.get('/', (req, res) => {
+// RF33: Consultar información de los niños (permitido a Archivista y funcionarios autorizados)
+router.get('/', canReadStudents, (req, res) => {
   const { q = '', grade = '', status = '', has_pdf = '' } = req.query;
   const where = [];
   const params = [];
@@ -67,7 +84,7 @@ router.get('/', (req, res) => {
   res.json({ students });
 });
 
-router.get('/:id', (req, res) => {
+router.get('/:id', canReadStudents, (req, res) => {
   const id = Number(req.params.id);
   const student = db.prepare(`
     SELECT ${COLS.estudiante('es.')},
@@ -84,16 +101,18 @@ router.get('/:id', (req, res) => {
   res.json({ student: { ...student, pdfs } });
 });
 
-// RF31: Registrar información de un niño
-router.post('/', (req, res) => {
+// RF31: Registrar información de un niño (solo Archivista)
+router.post('/', canManageStudents, (req, res) => {
   const {
     full_name,
     id_type = 'TI',
     identification,
+    birth_date = '',
     grade = '1A',
     school_year = 2027,
     guardian_name = '',
     guardian_phone = '',
+    address = '',
     status = 'Activo',
     folder_id = null,
     observations = ''
@@ -102,21 +121,27 @@ router.post('/', (req, res) => {
   if (!full_name?.trim() || !identification?.trim()) {
     return res.status(400).json({ error: 'Nombre completo y número de identificación del niño son obligatorios.' });
   }
+  const dupStudent = db.prepare('SELECT id FROM estudiantes WHERE LOWER(identificacion) = LOWER(?)').get(identification.trim());
+  if (dupStudent) {
+    return res.status(400).json({ error: `Ya existe un niño/estudiante registrado con la identificación "${identification.trim()}".` });
+  }
 
   try {
     const r = db.prepare(`
       INSERT INTO estudiantes (
-        nombre_completo, tipo_identificacion, identificacion, grado, anio_lectivo,
-        nombre_acudiente, telefono_acudiente, estado, id_carpeta, observaciones, creado_por
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        nombre_completo, tipo_identificacion, identificacion, fecha_nacimiento, grado, anio_lectivo,
+        nombre_acudiente, telefono_acudiente, direccion, estado, id_carpeta, observaciones, creado_por
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       full_name.trim(),
       id_type,
       identification.trim(),
+      String(birth_date || '').trim(),
       grade,
       Number(school_year) || 2027,
       guardian_name.trim(),
       guardian_phone.trim(),
+      String(address || '').trim(),
       status,
       folder_id ? Number(folder_id) : null,
       observations.trim(),
@@ -141,41 +166,53 @@ router.post('/', (req, res) => {
   }
 });
 
-// RF32: Actualizar información de un niño
-router.put('/:id', (req, res) => {
+// RF32: Actualizar información de un niño (solo Archivista)
+router.put('/:id', canManageStudents, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM estudiantes WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Estudiante no encontrado.' });
 
   const {
-    full_name, id_type, identification, grade, school_year,
-    guardian_name, guardian_phone, status, folder_id, observations
+    full_name, id_type, identification, birth_date, grade, school_year,
+    guardian_name, guardian_phone, address, status, folder_id, observations
   } = req.body || {};
 
   if (!full_name?.trim() || !identification?.trim()) {
     return res.status(400).json({ error: 'Nombre completo e identificación son obligatorios.' });
   }
+  const dupStudent = db.prepare('SELECT id FROM estudiantes WHERE LOWER(identificacion) = LOWER(?) AND id != ?').get(identification.trim(), id);
+  if (dupStudent) {
+    return res.status(400).json({ error: `Otro estudiante ya tiene registrada la identificación "${identification.trim()}".` });
+  }
+
+  const nextFolderId = folder_id ? Number(folder_id) : null;
 
   try {
     db.prepare(`
       UPDATE estudiantes SET
-        nombre_completo = ?, tipo_identificacion = ?, identificacion = ?, grado = ?, anio_lectivo = ?,
-        nombre_acudiente = ?, telefono_acudiente = ?, estado = ?, id_carpeta = ?, observaciones = ?,
+        nombre_completo = ?, tipo_identificacion = ?, identificacion = ?, fecha_nacimiento = ?, grado = ?, anio_lectivo = ?,
+        nombre_acudiente = ?, telefono_acudiente = ?, direccion = ?, estado = ?, id_carpeta = ?, observaciones = ?,
         fecha_actualizacion = datetime('now', 'localtime')
       WHERE id = ?
     `).run(
       full_name.trim(),
       id_type || existing.tipo_identificacion,
       identification.trim(),
+      String(birth_date ?? existing.fecha_nacimiento ?? '').trim(),
       grade || existing.grado,
       Number(school_year) || existing.anio_lectivo,
       (guardian_name ?? existing.nombre_acudiente).trim(),
       (guardian_phone ?? existing.telefono_acudiente).trim(),
+      String(address ?? existing.direccion ?? '').trim(),
       status || existing.estado,
-      folder_id ? Number(folder_id) : null,
+      nextFolderId,
       (observations ?? existing.observaciones).trim(),
       id
     );
+
+    if (nextFolderId) {
+      db.prepare('UPDATE pdfs_estudiantes SET id_carpeta = ? WHERE id_estudiante = ? AND id_carpeta IS NULL').run(nextFolderId, id);
+    }
 
     logMovement({
       movement_type: 'Actualización Estudiante',
@@ -196,7 +233,7 @@ router.put('/:id', (req, res) => {
   }
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', canManageStudents, (req, res) => {
   const id = Number(req.params.id);
   const pdfs = db.prepare('SELECT nombre_archivo_guardado FROM pdfs_estudiantes WHERE id_estudiante = ?').all(id);
   try {
@@ -211,8 +248,8 @@ router.delete('/:id', (req, res) => {
   }
 });
 
-// RF34: Cargar PDF de vida estudiantil
-router.post('/:id/pdfs', (req, res) => {
+// RF34: Cargar PDF de vida estudiantil (solo Archivista)
+router.post('/:id/pdfs', canManageStudents, (req, res) => {
   const id = Number(req.params.id);
   const student = db.prepare('SELECT * FROM estudiantes WHERE id = ?').get(id);
   if (!student) return res.status(404).json({ error: 'Estudiante no encontrado.' });
@@ -241,32 +278,46 @@ router.post('/:id/pdfs', (req, res) => {
       return res.status(400).json({ error: 'No se pudo validar el archivo PDF cargado.' });
     }
 
+    const originalName = decodeOriginalFilename(req.file.originalname);
     const title = (req.body?.title || '').trim() || `Vida estudiantil – ${student.nombre_completo}`;
+    const documentType = (req.body?.document_type || '').trim() || 'Vida Estudiantil';
+    const documentDate = (req.body?.document_date || '').trim();
     const notes = (req.body?.notes || '').trim();
+    const folderId = req.body?.folder_id ? Number(req.body.folder_id) : (student.id_carpeta || null);
 
     const r = db.prepare(`
       INSERT INTO pdfs_estudiantes (
-        id_estudiante, titulo, nombre_archivo_original, nombre_archivo_guardado, tamano_archivo, observaciones, cargado_por
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        id_estudiante, id_carpeta, tipo_documento, titulo, fecha_documento,
+        nombre_archivo_original, nombre_archivo_guardado, tamano_archivo, observaciones, cargado_por
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
+      folderId,
+      documentType,
       title,
-      req.file.originalname,
+      documentDate,
+      originalName,
       req.file.filename,
       req.file.size,
       notes,
       req.user.full_name
     );
 
-    const created = db.prepare(`SELECT ${COLS.pdfEstudiante()} FROM pdfs_estudiantes WHERE id = ?`).get(r.lastInsertRowid);
+    const created = db.prepare(`
+      SELECT ${COLS.pdfEstudiante('pe.')}, es.nombre_completo AS student_name
+      FROM pdfs_estudiantes pe
+      JOIN estudiantes es ON es.id = pe.id_estudiante
+      WHERE pe.id = ?
+    `).get(r.lastInsertRowid);
+
     logMovement({
       movement_type: 'Carga PDF',
-      entity_type: 'student',
-      entity_id: id,
+      entity_type: folderId ? 'folder' : 'student',
+      entity_id: folderId || id,
       entity_code: student.identificacion,
       entity_title: student.nombre_completo,
       user_id: req.user.id,
-      details: `PDF de vida estudiantil cargado: "${title}" (${req.file.originalname}).`,
+      details: `Documento PDF cargado (${documentType}): "${title}" (${originalName}).`,
       user_name: req.user.full_name
     });
 
@@ -274,29 +325,72 @@ router.post('/:id/pdfs', (req, res) => {
   });
 });
 
-// RF35: Consultar / visualizar / descargar PDF de vida estudiantil
-router.get('/pdfs/:pdfId/view', (req, res) => {
+// RF35: Consultar / visualizar / descargar PDF de vida estudiantil (protegido con autenticación y permisos)
+router.get('/pdfs/:pdfId/view', canReadStudents, (req, res) => {
   const pdfId = Number(req.params.pdfId);
-  const pdf = db.prepare('SELECT * FROM pdfs_estudiantes WHERE id = ?').get(pdfId);
+  const pdf = db.prepare(`
+    SELECT pe.*, es.nombre_completo AS student_name, es.identificacion AS student_identification
+    FROM pdfs_estudiantes pe
+    JOIN estudiantes es ON es.id = pe.id_estudiante
+    WHERE pe.id = ?
+  `).get(pdfId);
   if (!pdf) return res.status(404).json({ error: 'PDF no encontrado.' });
   const filePath = path.join(UPLOADS_DIR, pdf.nombre_archivo_guardado);
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'El archivo físico PDF no se encontró en el servidor.' });
   }
-  const disposition = req.query.download === '1' ? 'attachment' : 'inline';
-  const safeName = pdf.nombre_archivo_original.replace(/["\r\n]/g, '');
+
+  const isDownload = req.query.download === '1';
+  try {
+    logMovement({
+      movement_type: isDownload ? 'Descarga PDF' : 'Consulta PDF',
+      entity_type: 'student',
+      entity_id: pdf.id_estudiante,
+      entity_code: pdf.student_identification,
+      entity_title: pdf.student_name,
+      user_id: req.user.id,
+      details: `${isDownload ? 'Descarga' : 'Visualización'} de documento PDF: "${pdf.titulo}" (${pdf.tipo_documento || 'PDF'}).`,
+      user_name: req.user.full_name
+    });
+  } catch {
+    // No bloquear la visualización si hay contención momentánea en el log
+  }
+
+  const disposition = isDownload ? 'attachment' : 'inline';
+  const safeName = decodeOriginalFilename(pdf.nombre_archivo_original).replace(/["\r\n]/g, '');
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+  res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(safeName)}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
   fs.createReadStream(filePath).pipe(res);
 });
 
-router.delete('/pdfs/:pdfId', (req, res) => {
+router.delete('/pdfs/:pdfId', canManageStudents, (req, res) => {
   const pdfId = Number(req.params.pdfId);
-  const pdf = db.prepare('SELECT * FROM pdfs_estudiantes WHERE id = ?').get(pdfId);
+  const pdf = db.prepare(`
+    SELECT pe.*, es.nombre_completo AS student_name, es.identificacion AS student_identification
+    FROM pdfs_estudiantes pe
+    JOIN estudiantes es ON es.id = pe.id_estudiante
+    WHERE pe.id = ?
+  `).get(pdfId);
   if (!pdf) return res.status(404).json({ error: 'PDF no encontrado.' });
   const filePath = path.join(UPLOADS_DIR, pdf.nombre_archivo_guardado);
   db.prepare('DELETE FROM pdfs_estudiantes WHERE id = ?').run(pdfId);
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  try {
+    logMovement({
+      movement_type: 'Eliminación PDF',
+      entity_type: pdf.id_carpeta ? 'folder' : 'student',
+      entity_id: pdf.id_carpeta || pdf.id_estudiante,
+      entity_code: pdf.student_identification,
+      entity_title: pdf.student_name,
+      user_id: req.user.id,
+      details: `Documento PDF eliminado: "${pdf.titulo}" (${pdf.tipo_documento || 'PDF'}).`,
+      user_name: req.user.full_name
+    });
+  } catch {
+    // No bloquear respuesta
+  }
   res.json({ ok: true });
 });
 

@@ -39,12 +39,46 @@ async function request(url, options = {}) {
   return data;
 }
 
+async function fetchProtectedPdf(pdfId, download = false) {
+  const token = getToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const url = `/api/students/pdfs/${pdfId}/view${download ? '?download=1' : ''}`;
+  const res = await fetch(url, { method: 'GET', headers });
+  if (res.status === 401) {
+    setToken('');
+    window.dispatchEvent(new Event('auth-expired'));
+  }
+  if (!res.ok) {
+    let msg = 'No se pudo cargar el documento PDF.';
+    try {
+      const errData = await res.json();
+      if (errData?.error) msg = errData.error;
+    } catch {
+      // mantener mensaje por defecto
+    }
+    throw new Error(msg);
+  }
+  return res.blob();
+}
+
 export const api = {
   get: (url) => request(url, { method: 'GET' }),
   post: (url, body) => request(url, { method: 'POST', body }),
   put: (url, body) => request(url, { method: 'PUT', body }),
   del: (url) => request(url, { method: 'DELETE' }),
   upload: (url, formData) => request(url, { method: 'POST', body: formData }),
+  fetchPdfBlob: (pdfId, download = false) => fetchProtectedPdf(pdfId, download),
+  downloadPdf: async (pdfId, filename = 'documento.pdf') => {
+    const blob = await fetchProtectedPdf(pdfId, true);
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename || 'documento.pdf';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  },
   pdfViewUrl: (pdfId, download = false) =>
     `/api/students/pdfs/${pdfId}/view?token=${encodeURIComponent(getToken())}${download ? '&download=1' : ''}`,
   exportUrl: (type, params = {}) => {

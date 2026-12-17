@@ -11,7 +11,7 @@ import {
   Upload
 } from 'lucide-react';
 import { api } from '../../api.js';
-import { GRADES_RF07, formatBytes } from '../../constantes.js';
+import { GRADES_RF07, STUDENT_PDF_TYPES, formatBytes } from '../../constantes.js';
 import Modal from '../../componentes/Modal.jsx';
 import StatusBadge from '../../componentes/InsigniaEstado.jsx';
 import LocationBadge from '../../componentes/InsigniaUbicacion.jsx';
@@ -24,16 +24,22 @@ const EMPTY_STUDENT = {
   full_name: '',
   id_type: 'TI',
   identification: '',
+  birth_date: '',
   grade: '1A',
   school_year: 2027,
   guardian_name: '',
   guardian_phone: '',
+  address: '',
   status: 'Activo',
   folder_id: '',
   observations: ''
 };
 
-export default function StudentsPage({ notify }) {
+export default function StudentsPage({ user, notify }) {
+  const canManage = Array.isArray(user?.permissions)
+    ? user.permissions.includes('estudiantes:gestionar')
+    : user?.role === 'Archivista';
+
   const [students, setStudents] = useState([]);
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,6 +53,8 @@ export default function StudentsPage({ notify }) {
 
   // PDF Upload Modal (RF34)
   const [uploadStudent, setUploadStudent] = useState(null);
+  const [pdfDocType, setPdfDocType] = useState('Vida Estudiantil');
+  const [pdfDocDate, setPdfDocDate] = useState('');
   const [pdfTitle, setPdfTitle] = useState('');
   const [pdfNotes, setPdfNotes] = useState('');
   const [pdfFile, setPdfFile] = useState(null);
@@ -60,13 +68,12 @@ export default function StudentsPage({ notify }) {
     try {
       const sp = new URLSearchParams();
       Object.entries(active).forEach(([k, v]) => v && sp.set(k, v));
-      const [stRes, flRes] = await Promise.all([
-        api.get(`/api/students?${sp.toString()}`),
-        api.get('/api/inventory/folders')
-      ]);
+      const requests = [api.get(`/api/students?${sp.toString()}`)];
+      if (canManage) requests.push(api.get('/api/inventory/folders'));
+      const [stRes, flRes] = await Promise.all(requests);
       setStudents(stRes.students);
       setPage(1);
-      setFolders(flRes.folders);
+      if (flRes?.folders) setFolders(flRes.folders);
     } catch (err) {
       notify(err.message, 'error');
     } finally {
@@ -92,10 +99,12 @@ export default function StudentsPage({ notify }) {
       full_name: st.full_name,
       id_type: st.id_type || 'TI',
       identification: st.identification,
+      birth_date: st.birth_date || '',
       grade: st.grade || '1A',
       school_year: st.school_year || 2027,
       guardian_name: st.guardian_name || '',
       guardian_phone: st.guardian_phone || '',
+      address: st.address || '',
       status: st.status || 'Activo',
       folder_id: st.folder_id ? String(st.folder_id) : '',
       observations: st.observations || ''
@@ -135,6 +144,8 @@ export default function StudentsPage({ notify }) {
   const openUploadModal = (st) => {
     setFormError('');
     setUploadStudent(st);
+    setPdfDocType('Vida Estudiantil');
+    setPdfDocDate('');
     setPdfTitle(`Vida estudiantil – ${st.full_name}`);
     setPdfNotes('');
     setPdfFile(null);
@@ -155,8 +166,11 @@ export default function StudentsPage({ notify }) {
     try {
       const fd = new FormData();
       fd.append('file', pdfFile);
+      fd.append('document_type', pdfDocType.trim() || 'Vida Estudiantil');
+      fd.append('document_date', pdfDocDate || '');
       fd.append('title', pdfTitle.trim() || `Vida estudiantil – ${uploadStudent.full_name}`);
       fd.append('notes', pdfNotes.trim());
+      if (uploadStudent.folder_id) fd.append('folder_id', String(uploadStudent.folder_id));
       await api.upload(`/api/students/${uploadStudent.id}/pdfs`, fd);
       notify('PDF de vida estudiantil cargado correctamente (RF34).');
       setUploadStudent(null);
@@ -183,15 +197,23 @@ export default function StudentsPage({ notify }) {
     <div>
       <div className="page-header">
         <div>
-          <span className="badge badge-brand" style={{ marginBottom: '6px' }}>Gestión Documental</span>
-          <h1 className="page-title">Niños y Vida Estudiantil en PDF</h1>
+          <span className="badge badge-brand" style={{ marginBottom: '6px' }}>
+            {canManage ? 'Gestión Documental' : `Consulta Institucional • ${user?.role || 'Funcionario'}`}
+          </span>
+          <h1 className="page-title">
+            {canManage ? 'Niños y Vida Estudiantil en PDF' : 'Consulta de Niños y Vida Estudiantil'}
+          </h1>
           <p className="page-subtitle">
-            Registro, actualización y consulta de estudiantes por grado (1A–11B), junto con la carga y consulta directa del PDF de vida estudiantil (RF31–RF35).
+            {canManage
+              ? 'Registro, actualización y consulta de estudiantes por grado (1A–11B), junto con la carga y consulta directa del PDF de vida estudiantil (RF31–RF35).'
+              : 'Consulte la información de los niños y visualice su expediente de vida estudiantil en PDF según los permisos de su cargo (modo solo lectura).'}
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openCreate}>
-          <Plus size={16} /> Registrar niño / estudiante
-        </button>
+        {canManage && (
+          <button type="button" className="btn btn-primary" onClick={openCreate}>
+            <Plus size={16} /> Registrar niño / estudiante
+          </button>
+        )}
       </div>
 
       <div className="card card-filter">
@@ -255,11 +277,17 @@ export default function StudentsPage({ notify }) {
           <EmptyState
             icon={GraduationCap}
             title="No hay registros de niños / estudiantes"
-            description="Registre la información de cada estudiante y cargue su PDF de vida estudiantil para consultarlo en cualquier momento."
+            description={
+              canManage
+                ? 'Registre la información de cada estudiante y cargue su PDF de vida estudiantil para consultarlo en cualquier momento.'
+                : 'No se encontraron registros de estudiantes que coincidan con su búsqueda.'
+            }
             action={
-              <button type="button" className="btn btn-primary" onClick={openCreate}>
-                <Plus size={15} /> Registrar primer niño
-              </button>
+              canManage ? (
+                <button type="button" className="btn btn-primary" onClick={openCreate}>
+                  <Plus size={15} /> Registrar primer niño
+                </button>
+              ) : null
             }
           />
         ) : (
@@ -272,7 +300,7 @@ export default function StudentsPage({ notify }) {
                     <th>Grado / Estado</th>
                     <th>Ubicación Física</th>
                     <th>PDF Vida Estudiantil (RF34 / RF35)</th>
-                    <th>Acciones</th>
+                    {canManage && <th>Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -319,21 +347,24 @@ export default function StudentsPage({ notify }) {
                                   >
                                     <Eye size={13} /> Ver PDF
                                   </button>
-                                  <a
-                                    href={api.pdfViewUrl(pdf.id, true)}
-                                    className="btn btn-secondary btn-sm"
-                                    title="Descargar PDF"
-                                  >
-                                    <Download size={13} />
-                                  </a>
                                   <button
                                     type="button"
-                                    className="btn btn-ghost-danger btn-sm"
-                                    title="Eliminar PDF"
-                                    onClick={() => deletePdf(pdf)}
+                                    className="btn btn-secondary btn-sm"
+                                    title="Descargar PDF"
+                                    onClick={() => api.downloadPdf(pdf.id, pdf.original_filename).catch((err) => notify(err.message, 'error'))}
                                   >
-                                    <Trash2 size={13} />
+                                    <Download size={13} />
                                   </button>
+                                  {canManage && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost-danger btn-sm"
+                                      title="Eliminar PDF"
+                                      onClick={() => deletePdf(pdf)}
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             ))}
@@ -342,19 +373,21 @@ export default function StudentsPage({ notify }) {
                           <span className="badge badge-warning">Sin PDF cargado</span>
                         )}
                       </td>
-                      <td>
-                        <div className="actions-row">
-                          <button type="button" className="btn btn-accent btn-sm" title="Cargar PDF de vida estudiantil (RF34)" onClick={() => openUploadModal(st)}>
-                            <Upload size={13} /> Cargar PDF
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" title="Actualizar información (RF32)" onClick={() => openEdit(st)}>
-                            <Edit2 size={15} />
-                          </button>
-                          <button type="button" className="btn btn-ghost-danger btn-sm" title="Eliminar" onClick={() => deleteStudent(st)}>
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
+                      {canManage && (
+                        <td>
+                          <div className="actions-row">
+                            <button type="button" className="btn btn-accent btn-sm" title="Cargar PDF de vida estudiantil (RF34)" onClick={() => openUploadModal(st)}>
+                              <Upload size={13} /> Cargar PDF
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" title="Actualizar información (RF32)" onClick={() => openEdit(st)}>
+                              <Edit2 size={15} />
+                            </button>
+                            <button type="button" className="btn btn-ghost-danger btn-sm" title="Eliminar" onClick={() => deleteStudent(st)}>
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -418,6 +451,10 @@ export default function StudentsPage({ notify }) {
           </div>
 
           <div className="form-field">
+            <label className="form-label">Fecha de Nacimiento</label>
+            <input type="date" className="input" value={form.birth_date} onChange={(e) => setForm({ ...form, birth_date: e.target.value })} />
+          </div>
+          <div className="form-field">
             <label className="form-label">Año Lectivo</label>
             <input type="number" className="input" value={form.school_year} onChange={(e) => setForm({ ...form, school_year: e.target.value })} />
           </div>
@@ -428,6 +465,10 @@ export default function StudentsPage({ notify }) {
           <div className="form-field">
             <label className="form-label">Teléfono Acudiente</label>
             <input className="input" value={form.guardian_phone} onChange={(e) => setForm({ ...form, guardian_phone: e.target.value })} />
+          </div>
+          <div className="form-field span-2">
+            <label className="form-label">Dirección (opcional)</label>
+            <input className="input" placeholder="Ej. Calle / Carrera / Barrio" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           </div>
 
           <div className="form-field span-3">
@@ -465,6 +506,23 @@ export default function StudentsPage({ notify }) {
       >
         {formError && <div className="form-error">{formError}</div>}
         <form id="pdf-upload-form" onSubmit={handleUploadPdf} className="form-grid">
+          <div className="form-field">
+            <label className="form-label">Tipo de documento <span className="req">*</span></label>
+            <input
+              className="input"
+              list="students-page-pdf-types"
+              value={pdfDocType}
+              onChange={(e) => setPdfDocType(e.target.value)}
+              required
+            />
+            <datalist id="students-page-pdf-types">
+              {STUDENT_PDF_TYPES.map((t) => <option key={t} value={t} />)}
+            </datalist>
+          </div>
+          <div className="form-field">
+            <label className="form-label">Fecha del documento</label>
+            <input type="date" className="input" value={pdfDocDate} onChange={(e) => setPdfDocDate(e.target.value)} />
+          </div>
           <div className="form-field span-2">
             <label className="form-label">Título del documento PDF <span className="req">*</span></label>
             <input className="input" value={pdfTitle} onChange={(e) => setPdfTitle(e.target.value)} required />

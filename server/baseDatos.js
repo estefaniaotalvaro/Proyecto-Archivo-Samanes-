@@ -18,6 +18,7 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 10000;');
 db.exec('PRAGMA journal_mode = WAL;');
 
 export const GRADES_RF07 = [
@@ -38,8 +39,22 @@ export const ACCOUNTING_SUBGROUPS_RF07 = ['Samanes', 'Inversiones', 'Jardines'];
 
 export const CLASSIFICATION_GROUPS = ['Contabilidad', 'Históricos', 'Grados', 'General'];
 
+export const DOCUMENTAL_CATEGORIES = [
+  'Académico',
+  'Contabilidad',
+  'Administrativo',
+  'Talento humano',
+  'Matrículas',
+  'Históricos',
+  'General'
+];
+
 // Proyecciones reutilizables (columnas físicas en español -> contrato JSON esperado por el frontend)
 export const COLS = {
+  solicitudAcceso: (p = '') =>
+    `${p}id, ${p}id_funcionario AS staff_id, ${p}nombre_completo AS full_name, ${p}identificacion AS identification, ${p}correo_electronico AS email, ${p}telefono AS phone, ${p}nombre_usuario AS username, ${p}cargo_solicitado AS requested_position, ${p}validacion_institucional AS institutional_validation, ${p}estado AS status, ${p}motivo_rechazo AS rejection_reason, ${p}id_usuario_creado AS created_user_id, ${p}revisado_por AS reviewed_by, ${p}fecha_solicitud AS requested_at, ${p}fecha_revision AS reviewed_at`,
+  funcionario: (p = '') =>
+    `${p}id, ${p}nombre_completo AS full_name, ${p}identificacion AS identification, ${p}correo_institucional AS institutional_email, ${p}telefono AS phone, ${p}cargo AS position, ${p}id_dependencia AS dependency_id, ${p}activo AS active, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
   dependencia: (p = '') =>
     `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}descripcion AS description, ${p}activo AS active, ${p}fecha_creacion AS created_at`,
   tipoDocumental: (p = '') =>
@@ -47,7 +62,7 @@ export const COLS = {
   unidadContable: (p = '') =>
     `${p}id, ${p}nombre AS name, ${p}descripcion AS description, ${p}activo AS active, ${p}fecha_creacion AS created_at`,
   estante: (p = '') =>
-    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}area_ubicacion AS location_area, ${p}niveles AS levels, ${p}observaciones AS notes, ${p}fecha_creacion AS created_at`,
+    `${p}id, ${p}codigo AS code, ${p}nombre AS name, ${p}categoria_documental AS category, ${p}area_ubicacion AS location_area, ${p}niveles AS levels, ${p}observaciones AS notes, ${p}fecha_creacion AS created_at`,
   caja: (p = '') =>
     `${p}id, ${p}codigo AS code, ${p}id_estante AS shelf_id, ${p}etiqueta_nivel AS level_label, ${p}maximo_carpetas AS max_folders, ${p}descripcion AS description, ${p}fecha_creacion AS created_at`,
   carpeta: (p = '') =>
@@ -65,28 +80,14 @@ export const COLS = {
   elementoPrestamo: (p = '') =>
     `${p}id, ${p}id_prestamo AS loan_id, CASE WHEN ${p}tipo_elemento = 'carpeta' THEN 'folder' ELSE ${p}tipo_elemento END AS item_type, ${p}id_carpeta AS folder_id, ${p}id_expediente AS expediente_id, ${p}etiqueta_elemento AS item_label`,
   estudiante: (p = '') =>
-    `${p}id, ${p}nombre_completo AS full_name, ${p}tipo_identificacion AS id_type, ${p}identificacion AS identification, ${p}grado AS grade, ${p}anio_lectivo AS school_year, ${p}nombre_acudiente AS guardian_name, ${p}telefono_acudiente AS guardian_phone, ${p}estado AS status, ${p}id_carpeta AS folder_id, ${p}observaciones AS observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
+    `${p}id, ${p}nombre_completo AS full_name, ${p}tipo_identificacion AS id_type, ${p}identificacion AS identification, ${p}fecha_nacimiento AS birth_date, ${p}grado AS grade, ${p}anio_lectivo AS school_year, ${p}nombre_acudiente AS guardian_name, ${p}telefono_acudiente AS guardian_phone, ${p}direccion AS address, ${p}estado AS status, ${p}id_carpeta AS folder_id, ${p}observaciones AS observations, ${p}creado_por AS created_by, ${p}fecha_creacion AS created_at, ${p}fecha_actualizacion AS updated_at`,
   pdfEstudiante: (p = '') =>
-    `${p}id, ${p}id_estudiante AS student_id, ${p}titulo AS title, ${p}nombre_archivo_original AS original_filename, ${p}nombre_archivo_guardado AS stored_filename, ${p}tamano_archivo AS file_size, ${p}observaciones AS notes, ${p}cargado_por AS uploaded_by, ${p}fecha_carga AS uploaded_at`,
+    `${p}id, ${p}id_estudiante AS student_id, ${p}id_carpeta AS folder_id, ${p}tipo_documento AS document_type, ${p}titulo AS title, ${p}fecha_documento AS document_date, ${p}nombre_archivo_original AS original_filename, ${p}nombre_archivo_guardado AS stored_filename, ${p}tamano_archivo AS file_size, ${p}observaciones AS notes, ${p}cargado_por AS uploaded_by, ${p}fecha_carga AS uploaded_at`,
   movimiento: (p = '') =>
     `${p}id, ${p}fecha_movimiento AS movement_date, ${p}tipo_movimiento AS movement_type, ${p}tipo_nota AS note_type, ${p}tipo_entidad AS entity_type, ${p}id_entidad AS entity_id, ${p}codigo_entidad AS entity_code, ${p}titulo_entidad AS entity_title, ${p}id_dependencia AS dependency_id, ${p}id_usuario AS user_id, ${p}nombre_responsable AS responsible_name, ${p}detalles AS details, ${p}nombre_usuario AS user_name, ${p}fecha_creacion AS created_at`
 };
 
 const ESQUEMA_ESPANOL_SQL = `
-  CREATE TABLE IF NOT EXISTS usuarios (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nombre_usuario TEXT NOT NULL UNIQUE,
-    nombre_completo TEXT NOT NULL,
-    correo_electronico TEXT NOT NULL DEFAULT '',
-    rol TEXT NOT NULL CHECK(rol IN ('Administrador', 'Archivista')),
-    cargo TEXT NOT NULL DEFAULT '',
-    hash_contrasena TEXT NOT NULL,
-    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
-    version_token INTEGER NOT NULL DEFAULT 1,
-    preferencias TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}',
-    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-  );
-
   CREATE TABLE IF NOT EXISTS dependencias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     codigo TEXT NOT NULL UNIQUE,
@@ -94,6 +95,97 @@ const ESQUEMA_ESPANOL_SQL = `
     descripcion TEXT NOT NULL DEFAULT '',
     activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
     fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS funcionarios_institucionales (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre_completo TEXT NOT NULL,
+    identificacion TEXT NOT NULL UNIQUE,
+    correo_institucional TEXT NOT NULL UNIQUE,
+    telefono TEXT NOT NULL DEFAULT '',
+    cargo TEXT NOT NULL CHECK(cargo IN ('Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo')),
+    id_dependencia INTEGER,
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS usuarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_funcionario INTEGER UNIQUE,
+    nombre_usuario TEXT NOT NULL UNIQUE,
+    nombre_completo TEXT NOT NULL,
+    identificacion TEXT NOT NULL DEFAULT '',
+    correo_electronico TEXT NOT NULL DEFAULT '',
+    telefono TEXT NOT NULL DEFAULT '',
+    rol TEXT NOT NULL CHECK(rol IN ('Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo', 'Pendiente')),
+    cargo TEXT NOT NULL DEFAULT '',
+    hash_contrasena TEXT NOT NULL,
+    activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+    estado_cuenta TEXT NOT NULL DEFAULT 'Activo' CHECK(estado_cuenta IN ('Activo', 'Pendiente', 'Rechazado', 'Inactivo')),
+    version_token INTEGER NOT NULL DEFAULT 1,
+    preferencias TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}',
+    fecha_aprobacion TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_funcionario) REFERENCES funcionarios_institucionales(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tokens_recuperacion (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_usuario INTEGER NOT NULL,
+    hash_token TEXT NOT NULL UNIQUE,
+    fecha_expiracion TEXT NOT NULL,
+    usado INTEGER NOT NULL DEFAULT 0 CHECK(usado IN (0, 1)),
+    fecha_uso TEXT NOT NULL DEFAULT '',
+    ip_solicitud TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS roles_permisos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rol TEXT NOT NULL CHECK(rol IN ('Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo')),
+    permiso TEXT NOT NULL,
+    descripcion TEXT NOT NULL DEFAULT '',
+    fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(rol, permiso)
+  );
+
+  CREATE TABLE IF NOT EXISTS solicitudes_acceso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_funcionario INTEGER,
+    nombre_completo TEXT NOT NULL,
+    identificacion TEXT NOT NULL,
+    correo_electronico TEXT NOT NULL,
+    telefono TEXT NOT NULL DEFAULT '',
+    nombre_usuario TEXT NOT NULL,
+    hash_contrasena TEXT NOT NULL,
+    cargo_solicitado TEXT NOT NULL CHECK(cargo_solicitado IN ('Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo')),
+    validacion_institucional TEXT NOT NULL DEFAULT 'Pendiente verificación' CHECK(validacion_institucional IN ('Verificada en directorio', 'Pendiente verificación')),
+    estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK(estado IN ('Pendiente', 'Aprobada', 'Rechazada')),
+    motivo_rechazo TEXT NOT NULL DEFAULT '',
+    id_usuario_creado INTEGER,
+    revisado_por TEXT NOT NULL DEFAULT '',
+    fecha_solicitud TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    fecha_revision TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (id_funcionario) REFERENCES funcionarios_institucionales(id) ON DELETE SET NULL,
+    FOREIGN KEY (id_usuario_creado) REFERENCES usuarios(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS historial_administracion_usuarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_usuario_afectado INTEGER NOT NULL,
+    accion TEXT NOT NULL CHECK(accion IN ('Aprobación', 'Activación', 'Inactivación', 'Actualización')),
+    estado_anterior TEXT NOT NULL DEFAULT '',
+    estado_nuevo TEXT NOT NULL,
+    motivo TEXT NOT NULL DEFAULT '',
+    id_usuario_archivista INTEGER,
+    nombre_archivista TEXT NOT NULL,
+    fecha_hora TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (id_usuario_afectado) REFERENCES usuarios(id) ON DELETE CASCADE,
+    FOREIGN KEY (id_usuario_archivista) REFERENCES usuarios(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS tipos_documentales (
@@ -119,6 +211,7 @@ const ESQUEMA_ESPANOL_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     codigo TEXT NOT NULL UNIQUE,
     nombre TEXT NOT NULL,
+    categoria_documental TEXT NOT NULL DEFAULT 'General',
     area_ubicacion TEXT NOT NULL DEFAULT 'Archivo Central',
     niveles INTEGER NOT NULL DEFAULT 5 CHECK(niveles >= 1),
     observaciones TEXT NOT NULL DEFAULT '',
@@ -287,10 +380,12 @@ const ESQUEMA_ESPANOL_SQL = `
     nombre_completo TEXT NOT NULL,
     tipo_identificacion TEXT NOT NULL DEFAULT 'TI' CHECK(tipo_identificacion IN ('TI', 'RC', 'CC', 'CE', 'NUIP', 'Otro')),
     identificacion TEXT NOT NULL UNIQUE,
+    fecha_nacimiento TEXT NOT NULL DEFAULT '',
     grado TEXT NOT NULL DEFAULT '1A',
     anio_lectivo INTEGER NOT NULL DEFAULT 2027,
     nombre_acudiente TEXT NOT NULL DEFAULT '',
     telefono_acudiente TEXT NOT NULL DEFAULT '',
+    direccion TEXT NOT NULL DEFAULT '',
     estado TEXT NOT NULL DEFAULT 'Activo' CHECK(estado IN ('Activo', 'Egresado', 'Retirado')),
     id_carpeta INTEGER,
     observaciones TEXT NOT NULL DEFAULT '',
@@ -303,14 +398,18 @@ const ESQUEMA_ESPANOL_SQL = `
   CREATE TABLE IF NOT EXISTS pdfs_estudiantes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     id_estudiante INTEGER NOT NULL,
+    id_carpeta INTEGER,
+    tipo_documento TEXT NOT NULL DEFAULT 'Vida Estudiantil',
     titulo TEXT NOT NULL,
+    fecha_documento TEXT NOT NULL DEFAULT '',
     nombre_archivo_original TEXT NOT NULL,
     nombre_archivo_guardado TEXT NOT NULL,
     tamano_archivo INTEGER NOT NULL DEFAULT 0 CHECK(tamano_archivo >= 0),
     observaciones TEXT NOT NULL DEFAULT '',
     cargado_por TEXT NOT NULL DEFAULT '',
     fecha_carga TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (id_estudiante) REFERENCES estudiantes(id) ON DELETE CASCADE
+    FOREIGN KEY (id_estudiante) REFERENCES estudiantes(id) ON DELETE CASCADE,
+    FOREIGN KEY (id_carpeta) REFERENCES carpetas(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS movimientos (
@@ -332,6 +431,21 @@ const ESQUEMA_ESPANOL_SQL = `
     FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE SET NULL
   );
 
+  CREATE INDEX IF NOT EXISTS idx_funcionarios_identificacion ON funcionarios_institucionales(identificacion);
+  CREATE INDEX IF NOT EXISTS idx_funcionarios_correo ON funcionarios_institucionales(correo_institucional);
+  CREATE INDEX IF NOT EXISTS idx_funcionarios_cargo ON funcionarios_institucionales(cargo);
+  CREATE INDEX IF NOT EXISTS idx_usuarios_correo ON usuarios(correo_electronico);
+  CREATE INDEX IF NOT EXISTS idx_usuarios_estado_cuenta ON usuarios(estado_cuenta);
+  CREATE INDEX IF NOT EXISTS idx_usuarios_rol ON usuarios(rol);
+  CREATE INDEX IF NOT EXISTS idx_tokens_recuperacion_usuario ON tokens_recuperacion(id_usuario);
+  CREATE INDEX IF NOT EXISTS idx_tokens_recuperacion_hash ON tokens_recuperacion(hash_token);
+  CREATE INDEX IF NOT EXISTS idx_roles_permisos_rol ON roles_permisos(rol);
+  CREATE INDEX IF NOT EXISTS idx_solicitudes_acceso_estado ON solicitudes_acceso(estado);
+  CREATE INDEX IF NOT EXISTS idx_solicitudes_acceso_identificacion ON solicitudes_acceso(identificacion);
+  CREATE INDEX IF NOT EXISTS idx_solicitudes_acceso_correo ON solicitudes_acceso(correo_electronico);
+  CREATE INDEX IF NOT EXISTS idx_solicitudes_acceso_usuario ON solicitudes_acceso(nombre_usuario);
+  CREATE INDEX IF NOT EXISTS idx_hist_admin_usuarios_afectado ON historial_administracion_usuarios(id_usuario_afectado);
+  CREATE INDEX IF NOT EXISTS idx_hist_admin_usuarios_fecha ON historial_administracion_usuarios(fecha_hora);
   CREATE INDEX IF NOT EXISTS idx_tipos_documentales_categoria ON tipos_documentales(tipo_categoria);
   CREATE INDEX IF NOT EXISTS idx_cajas_estante ON cajas(id_estante);
   CREATE INDEX IF NOT EXISTS idx_carpetas_caja ON carpetas(id_caja);
@@ -742,6 +856,7 @@ function migrateLegacyEnglishToSpanish(existingTables) {
     db.exec('ROLLBACK;');
     throw err;
   } finally {
+    db.exec('PRAGMA legacy_alter_table = OFF;');
     db.exec('PRAGMA foreign_keys = ON;');
   }
 
@@ -773,40 +888,312 @@ export function resolveAccountingCategory(rawCategory, rawCategoryId = null) {
   return { categoria_contable: '', id_categoria_contable: null };
 }
 
+function needsAuthRbacMigration(tables) {
+  if (!tables.has('usuarios')) return false;
+  const cols = getColumnNames('usuarios');
+  if (!cols.has('id_funcionario') || !cols.has('estado_cuenta') || !cols.has('identificacion') || !cols.has('telefono')) {
+    return true;
+  }
+  const sqlRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'").get();
+  if (sqlRow && sqlRow.sql && sqlRow.sql.includes("'Administrador'")) {
+    return true;
+  }
+  if (!tables.has('funcionarios_institucionales') || !tables.has('tokens_recuperacion')) {
+    return true;
+  }
+  return false;
+}
+
+function migrateAuthRbacSchema() {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('PRAGMA legacy_alter_table = ON;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    // Crear tablas nuevas si no existen
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS funcionarios_institucionales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre_completo TEXT NOT NULL,
+        identificacion TEXT NOT NULL UNIQUE,
+        correo_institucional TEXT NOT NULL UNIQUE,
+        telefono TEXT NOT NULL DEFAULT '',
+        cargo TEXT NOT NULL CHECK(cargo IN ('Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo')),
+        id_dependencia INTEGER,
+        activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+        fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (id_dependencia) REFERENCES dependencias(id) ON DELETE SET NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS tokens_recuperacion (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_usuario INTEGER NOT NULL,
+        hash_token TEXT NOT NULL UNIQUE,
+        fecha_expiracion TEXT NOT NULL,
+        usado INTEGER NOT NULL DEFAULT 0 CHECK(usado IN (0, 1)),
+        fecha_uso TEXT NOT NULL DEFAULT '',
+        ip_solicitud TEXT NOT NULL DEFAULT '',
+        fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE CASCADE
+      );
+    `);
+
+    const cols = getColumnNames('usuarios');
+    const sqlRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'").get();
+    const needsRebuildUsuarios =
+      !cols.has('id_funcionario') ||
+      !cols.has('estado_cuenta') ||
+      !cols.has('identificacion') ||
+      !cols.has('telefono') ||
+      Boolean(sqlRow?.sql?.includes("'Administrador'"));
+
+    if (needsRebuildUsuarios) {
+      db.exec('ALTER TABLE usuarios RENAME TO __usuarios_anterior;');
+      db.exec(`
+        CREATE TABLE usuarios (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          id_funcionario INTEGER UNIQUE,
+          nombre_usuario TEXT NOT NULL UNIQUE,
+          nombre_completo TEXT NOT NULL,
+          identificacion TEXT NOT NULL DEFAULT '',
+          correo_electronico TEXT NOT NULL DEFAULT '',
+          telefono TEXT NOT NULL DEFAULT '',
+          rol TEXT NOT NULL CHECK(rol IN ('Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo', 'Pendiente')),
+          cargo TEXT NOT NULL DEFAULT '',
+          hash_contrasena TEXT NOT NULL,
+          activo INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0, 1)),
+          estado_cuenta TEXT NOT NULL DEFAULT 'Activo' CHECK(estado_cuenta IN ('Activo', 'Pendiente', 'Rechazado', 'Inactivo')),
+          version_token INTEGER NOT NULL DEFAULT 1,
+          preferencias TEXT NOT NULL DEFAULT '{"theme":"light","density":"comfortable"}',
+          fecha_creacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+          fecha_actualizacion TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+          FOREIGN KEY (id_funcionario) REFERENCES funcionarios_institucionales(id) ON DELETE SET NULL
+        );
+      `);
+
+      const oldCols = getColumnNames('__usuarios_anterior');
+      const oldUsers = db.prepare('SELECT * FROM __usuarios_anterior ORDER BY id ASC').all();
+      const insUser = db.prepare(`
+        INSERT INTO usuarios (
+          id, id_funcionario, nombre_usuario, nombre_completo, identificacion, correo_electronico,
+          telefono, rol, cargo, hash_contrasena, activo, estado_cuenta, version_token, preferencias,
+          fecha_creacion, fecha_actualizacion
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const removedUserIds = [];
+      for (const u of oldUsers) {
+        // Eliminar el usuario independiente "admin" / rol "Administrador" (unificado en Archivista - Kerly)
+        if (u.nombre_usuario === 'admin' || u.rol === 'Administrador') {
+          removedUserIds.push(u.id);
+          continue;
+        }
+        const validRoles = new Set(['Archivista', 'Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo', 'Pendiente']);
+        const rol = validRoles.has(u.rol) ? u.rol : 'Pendiente';
+        const cargo = rol === 'Archivista' ? 'Archivista' : (u.cargo || rol);
+        const activo = u.activo ?? 1;
+        const estadoCuenta = oldCols.has('estado_cuenta') && u.estado_cuenta
+          ? u.estado_cuenta
+          : (activo ? 'Activo' : 'Inactivo');
+        insUser.run(
+          u.id,
+          oldCols.has('id_funcionario') ? (u.id_funcionario ?? null) : null,
+          u.nombre_usuario,
+          u.nombre_completo,
+          oldCols.has('identificacion') ? (u.identificacion || '') : '',
+          u.correo_electronico || '',
+          oldCols.has('telefono') ? (u.telefono || '') : '',
+          rol,
+          cargo,
+          u.hash_contrasena,
+          activo,
+          estadoCuenta,
+          u.version_token ?? 1,
+          u.preferencias || '{"theme":"light","density":"comfortable"}',
+          u.fecha_creacion,
+          oldCols.has('fecha_actualizacion') && u.fecha_actualizacion ? u.fecha_actualizacion : u.fecha_creacion
+        );
+      }
+
+      // Desvincular movimientos del usuario admin eliminado preservando el historial de auditoría
+      for (const rid of removedUserIds) {
+        db.prepare('UPDATE movimientos SET id_usuario = NULL WHERE id_usuario = ?').run(rid);
+      }
+
+      db.exec('DROP TABLE IF EXISTS __usuarios_anterior;');
+    }
+
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_funcionarios_identificacion ON funcionarios_institucionales(identificacion);
+      CREATE INDEX IF NOT EXISTS idx_funcionarios_correo ON funcionarios_institucionales(correo_institucional);
+      CREATE INDEX IF NOT EXISTS idx_funcionarios_cargo ON funcionarios_institucionales(cargo);
+      CREATE INDEX IF NOT EXISTS idx_usuarios_correo ON usuarios(correo_electronico);
+      CREATE INDEX IF NOT EXISTS idx_usuarios_estado_cuenta ON usuarios(estado_cuenta);
+      CREATE INDEX IF NOT EXISTS idx_usuarios_rol ON usuarios(rol);
+      CREATE INDEX IF NOT EXISTS idx_tokens_recuperacion_usuario ON tokens_recuperacion(id_usuario);
+      CREATE INDEX IF NOT EXISTS idx_tokens_recuperacion_hash ON tokens_recuperacion(hash_token);
+    `);
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    db.exec('PRAGMA legacy_alter_table = OFF;');
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  const fkErrors = db.prepare('PRAGMA foreign_key_check;').all();
+  if (fkErrors.length > 0) {
+    throw new Error(`Error de integridad referencial tras migración RBAC: ${JSON.stringify(fkErrors)}`);
+  }
+}
+
+function ensureUserApprovalColumn() {
+  const cols = getColumnNames('usuarios');
+  if (!cols.has('fecha_aprobacion')) {
+    db.exec("ALTER TABLE usuarios ADD COLUMN fecha_aprobacion TEXT NOT NULL DEFAULT '';");
+    db.exec(`
+      UPDATE usuarios
+      SET fecha_aprobacion = COALESCE(
+        (SELECT NULLIF(sa.fecha_revision, '') FROM solicitudes_acceso sa WHERE sa.id_usuario_creado = usuarios.id ORDER BY sa.id DESC LIMIT 1),
+        CASE WHEN estado_cuenta = 'Activo' THEN fecha_creacion ELSE '' END
+      )
+      WHERE fecha_aprobacion = '';
+    `);
+  }
+}
+
+export function logUserAdminHistory({
+  affected_user_id,
+  action,
+  previous_status = '',
+  new_status,
+  reason = '',
+  archivista_id = null,
+  archivista_name = ''
+}) {
+  const r = db.prepare(`
+    INSERT INTO historial_administracion_usuarios (
+      id_usuario_afectado, accion, estado_anterior, estado_nuevo, motivo, id_usuario_archivista, nombre_archivista
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    Number(affected_user_id),
+    action,
+    previous_status || '',
+    new_status,
+    String(reason || '').trim(),
+    archivista_id ? Number(archivista_id) : null,
+    archivista_name || 'Archivista'
+  );
+  return Number(r.lastInsertRowid);
+}
+
+function inferShelfDocumentalCategory(shelfId, shelfName, shelfNotes) {
+  const boxTexts = db.prepare('SELECT descripcion FROM cajas WHERE id_estante = ?').all(shelfId)
+    .map((r) => r.descripcion || '');
+  const folderRows = db.prepare(`
+    SELECT c.nombre, c.grupo_clasificacion, d.nombre AS dep_nombre
+    FROM carpetas c
+    JOIN cajas cj ON cj.id = c.id_caja
+    LEFT JOIN dependencias d ON d.id = c.id_dependencia
+    WHERE cj.id_estante = ?
+  `).all(shelfId);
+
+  const combined = [
+    shelfName || '',
+    shelfNotes || '',
+    ...boxTexts,
+    ...folderRows.map((f) => `${f.nombre || ''} ${f.grupo_clasificacion || ''} ${f.dep_nombre || ''}`)
+  ].join(' ');
+
+  if (/contab|factur|recibo|rc1|rc2|fc1|comprobante|tesorer|financ/i.test(combined) ||
+      folderRows.some((f) => f.grupo_clasificacion === 'Contabilidad')) {
+    return 'Contabilidad';
+  }
+  if (/matr[ií]cul|inscripci|admisi/i.test(combined)) {
+    return 'Matrículas';
+  }
+  if (/talento\s*humano|n[oó]mina|personal|contrat|hoja\s*de\s*vida|rrhh/i.test(combined)) {
+    return 'Talento humano';
+  }
+  if (/hist[oó]ric/i.test(combined) ||
+      folderRows.some((f) => f.grupo_clasificacion === 'Históricos')) {
+    return 'Históricos';
+  }
+  if (/acad[eé]mic|grado|estudiant|escolar|bolet[ií]n|notas/i.test(combined) ||
+      folderRows.some((f) => f.grupo_clasificacion === 'Grados')) {
+    return 'Académico';
+  }
+  if (/administrat|rector[ií]a|oficio/i.test(combined)) {
+    return 'Administrativo';
+  }
+  return 'General';
+}
+
+function ensureShelfCategoryColumn() {
+  const cols = getColumnNames('estantes');
+  if (!cols.has('categoria_documental')) {
+    db.exec("ALTER TABLE estantes ADD COLUMN categoria_documental TEXT NOT NULL DEFAULT 'General';");
+    const existingShelves = db.prepare('SELECT id, nombre, observaciones FROM estantes').all();
+    const upd = db.prepare('UPDATE estantes SET categoria_documental = ? WHERE id = ?');
+    for (const sh of existingShelves) {
+      const inferred = inferShelfDocumentalCategory(sh.id, sh.nombre, sh.observaciones);
+      upd.run(inferred, sh.id);
+    }
+  } else {
+    db.exec("UPDATE estantes SET categoria_documental = 'General' WHERE TRIM(COALESCE(categoria_documental, '')) = '';");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_estantes_categoria ON estantes(categoria_documental);');
+}
+
+function ensureStudentDigitalExpedienteColumns() {
+  const estCols = getColumnNames('estudiantes');
+  if (!estCols.has('fecha_nacimiento')) {
+    db.exec("ALTER TABLE estudiantes ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT '';");
+  }
+  if (!estCols.has('direccion')) {
+    db.exec("ALTER TABLE estudiantes ADD COLUMN direccion TEXT NOT NULL DEFAULT '';");
+  }
+
+  const pdfCols = getColumnNames('pdfs_estudiantes');
+  if (!pdfCols.has('id_carpeta')) {
+    db.exec('ALTER TABLE pdfs_estudiantes ADD COLUMN id_carpeta INTEGER REFERENCES carpetas(id) ON DELETE SET NULL;');
+    db.exec(`
+      UPDATE pdfs_estudiantes
+      SET id_carpeta = (SELECT es.id_carpeta FROM estudiantes es WHERE es.id = pdfs_estudiantes.id_estudiante)
+      WHERE id_carpeta IS NULL;
+    `);
+  }
+  if (!pdfCols.has('tipo_documento')) {
+    db.exec("ALTER TABLE pdfs_estudiantes ADD COLUMN tipo_documento TEXT NOT NULL DEFAULT 'Vida Estudiantil';");
+  }
+  if (!pdfCols.has('fecha_documento')) {
+    db.exec("ALTER TABLE pdfs_estudiantes ADD COLUMN fecha_documento TEXT NOT NULL DEFAULT '';");
+  }
+
+  db.exec('CREATE INDEX IF NOT EXISTS idx_estudiantes_carpeta ON estudiantes(id_carpeta);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_pdfs_estudiantes_carpeta ON pdfs_estudiantes(id_carpeta);');
+}
+
 export function initDatabase() {
   const existingTables = getTableNames();
   if (needsSpanishMigration(existingTables)) {
     migrateLegacyEnglishToSpanish(existingTables);
-  } else {
-    db.exec(ESQUEMA_ESPANOL_SQL);
   }
+  const currentTables = getTableNames();
+  if (needsAuthRbacMigration(currentTables)) {
+    migrateAuthRbacSchema();
+  }
+  db.exec(ESQUEMA_ESPANOL_SQL);
+  ensureUserApprovalColumn();
+  ensureShelfCategoryColumn();
+  ensureStudentDigitalExpedienteColumns();
   seedInstitutionalDefaults();
 }
 
 function seedInstitutionalDefaults() {
-  // 1. Usuarios institucionales iniciales
-  const userCount = db.prepare('SELECT COUNT(*) AS c FROM usuarios').get().c;
-  if (userCount === 0) {
-    const insertUser = db.prepare(
-      'INSERT INTO usuarios (nombre_usuario, nombre_completo, rol, cargo, hash_contrasena) VALUES (?, ?, ?, ?, ?)'
-    );
-    insertUser.run(
-      'archivista',
-      'Kerly del Mar Rodríguez',
-      'Archivista',
-      'Encargada del Área de Archivo – Colegio Los Samanes',
-      hashPassword('Archivo2027*')
-    );
-    insertUser.run(
-      'admin',
-      'Luz Elena Castaño Mejía',
-      'Administrador',
-      'Jefe – Administración, Colegio Los Samanes',
-      hashPassword('Admin2027*')
-    );
-  }
-
-  // 2. Dependencias institucionales
+  // 1. Dependencias institucionales (primero para enlazar funcionarios)
   const depCount = db.prepare('SELECT COUNT(*) AS c FROM dependencias').get().c;
   if (depCount === 0) {
     const insertDep = db.prepare(
@@ -820,6 +1207,69 @@ function seedInstitutionalDefaults() {
       ['DEP-HIS', 'Archivo Histórico', 'Registros y documentos históricos institucionales de conservación permanente.']
     ];
     for (const d of deps) insertDep.run(...d);
+  }
+
+  // 2. Registro institucional y cuenta única de Archivista (Kerly del Mar Rodríguez)
+  const archivoDep = db.prepare("SELECT id FROM dependencias WHERE codigo = 'DEP-ARC'").get();
+  let kerlyStaff = db.prepare("SELECT * FROM funcionarios_institucionales WHERE cargo = 'Archivista' LIMIT 1").get();
+  const kerlyUser = db.prepare("SELECT * FROM usuarios WHERE nombre_usuario = 'archivista'").get();
+
+  if (!kerlyStaff) {
+    const defaultEmail = (kerlyUser?.correo_electronico || '').trim().toLowerCase() || 'archivo@colegiolossamanes.edu.co';
+    const r = db.prepare(`
+      INSERT INTO funcionarios_institucionales (
+        nombre_completo, identificacion, correo_institucional, telefono, cargo, id_dependencia, activo
+      ) VALUES (?, ?, ?, ?, 'Archivista', ?, 1)
+    `).run(
+      'Kerly del Mar Rodríguez',
+      'INST-ARCH-001',
+      defaultEmail,
+      '',
+      archivoDep?.id ?? null
+    );
+    kerlyStaff = db.prepare('SELECT * FROM funcionarios_institucionales WHERE id = ?').get(r.lastInsertRowid);
+  }
+
+  if (!kerlyUser) {
+    db.prepare(`
+      INSERT INTO usuarios (
+        id_funcionario, nombre_usuario, nombre_completo, identificacion, correo_electronico,
+        telefono, rol, cargo, hash_contrasena, activo, estado_cuenta
+      ) VALUES (?, ?, ?, ?, ?, ?, 'Archivista', 'Archivista', ?, 1, 'Activo')
+    `).run(
+      kerlyStaff.id,
+      'archivista',
+      'Kerly del Mar Rodríguez',
+      kerlyStaff.identificacion,
+      kerlyStaff.correo_institucional,
+      kerlyStaff.telefono || '',
+      hashPassword('Archivo2027*')
+    );
+  } else {
+    // Asegurar enlace institucional y rol Archivista unificado solo si requiere actualización
+    const nextEmail = (kerlyUser.correo_electronico || '').trim() || kerlyStaff.correo_institucional;
+    const nextIdDoc = (kerlyUser.identificacion || '').trim() || kerlyStaff.identificacion;
+    const needsKerlyUpdate =
+      kerlyUser.id_funcionario !== kerlyStaff.id ||
+      kerlyUser.identificacion !== nextIdDoc ||
+      kerlyUser.correo_electronico !== nextEmail ||
+      kerlyUser.rol !== 'Archivista' ||
+      kerlyUser.cargo !== 'Archivista' ||
+      kerlyUser.activo !== 1 ||
+      kerlyUser.estado_cuenta !== 'Activo';
+    if (needsKerlyUpdate) {
+      db.prepare(`
+        UPDATE usuarios
+        SET id_funcionario = COALESCE(id_funcionario, ?),
+            identificacion = ?,
+            correo_electronico = ?,
+            rol = 'Archivista',
+            cargo = 'Archivista',
+            activo = 1,
+            estado_cuenta = 'Activo'
+        WHERE id = ?
+      `).run(kerlyStaff.id, nextIdDoc, nextEmail, kerlyUser.id);
+    }
   }
 
   // 3. Tipos documentales base (RF10)
@@ -866,6 +1316,50 @@ function seedInstitutionalDefaults() {
       ['Jardines', 'Unidad contable de Jardines.']
     ];
     for (const u of units) insertAu.run(...u);
+  }
+
+  // 6. Matriz de roles y permisos en base de datos (idempotente, sin duplicados)
+  seedRolePermissions();
+}
+
+function seedRolePermissions() {
+  const existingPermsCount = db.prepare('SELECT COUNT(*) AS c FROM roles_permisos').get().c;
+  const archPermsCount = db.prepare("SELECT COUNT(*) AS c FROM roles_permisos WHERE rol = 'Archivista'").get().c;
+  if (existingPermsCount >= 26 && archPermsCount >= 11) {
+    return;
+  }
+  const descripciones = {
+    'sistema:admin': 'Administración del sistema, usuarios, permisos y directorio institucional.',
+    'panel:ver': 'Acceso al Panel General y resumen del Proyecto Institucional.',
+    'documental:gestionar': 'Gestión documental completa: recepción, entregas, inventario, ubicaciones y búsqueda global.',
+    'contabilidad:gestionar': 'Gestión completa del módulo de contabilidad y unidades contables.',
+    'historicos:gestionar': 'Gestión del archivo histórico y consulta de la bitácora completa de movimientos.',
+    'reportes:gestionar': 'Generación de reportes, exportaciones CSV, importación y copias de seguridad.',
+    'estudiantes:consultar': 'Consulta de niños y visualización de expedientes de vida estudiantil en PDF.',
+    'estudiantes:gestionar': 'Registro, edición, eliminación de niños y carga/gestión de archivos PDF.',
+    'prestamos:solicitar': 'Consulta de disponibilidad de carpetas, solicitud de préstamos y seguimiento propio.',
+    'prestamos:gestionar': 'Administración integral de préstamos, entregas, devoluciones y responsables.',
+    'cuenta:propia': 'Gestión personal de cuenta, cambio de contraseña y preferencias.'
+  };
+
+  const permisosArchivista = Object.keys(descripciones);
+  const permisosFuncionario = ['estudiantes:consultar', 'prestamos:solicitar', 'cuenta:propia'];
+  const rolesFuncionario = ['Docente', 'Coordinador', 'Psicólogo', 'Rector', 'Administrativo'];
+
+  const ins = db.prepare(
+    'INSERT OR IGNORE INTO roles_permisos (rol, permiso, descripcion) VALUES (?, ?, ?)'
+  );
+
+  // Garantizar todos los permisos para Archivista
+  for (const p of permisosArchivista) {
+    ins.run('Archivista', p, descripciones[p]);
+  }
+
+  // Garantizar únicamente permisos limitados para los funcionarios
+  for (const rol of rolesFuncionario) {
+    for (const p of permisosFuncionario) {
+      ins.run(rol, p, descripciones[p]);
+    }
   }
 }
 
@@ -941,10 +1435,14 @@ export function logMovement({
 
 export function formatDbError(err) {
   const msg = String(err?.message || err);
+  if (msg.includes('database is locked') || msg.includes('SQLITE_BUSY')) {
+    return 'La base de datos está bloqueada temporalmente por otro programa (por ejemplo, DB Browser for SQLite con cambios sin guardar). Guarde o cierre la base de datos en ese programa e intente nuevamente.';
+  }
   if (msg.includes('UNIQUE constraint failed')) {
     if (msg.includes('codigo')) return 'Ya existe un registro con ese código.';
     if (msg.includes('consecutivo')) return 'Ya existe un registro con ese consecutivo.';
     if (msg.includes('identificacion')) return 'Ya existe un registro con ese número de identificación.';
+    if (msg.includes('correo_institucional') || msg.includes('correo_electronico')) return 'Ese correo electrónico ya se encuentra registrado.';
     if (msg.includes('nombre_usuario')) return 'Ese nombre de usuario ya está registrado.';
     if (msg.includes('nombre')) return 'Ya existe un registro con ese nombre.';
     return 'Ya existe un registro con un valor único duplicado.';

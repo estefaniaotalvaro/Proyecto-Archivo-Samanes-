@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { COLS, db } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.DOCUMENTAL_GESTIONAR));
 
 // RF12 & RF20: Búsqueda global por nombre, identificación, dependencia o tipo documental con ubicación física
 router.get('/global', (req, res) => {

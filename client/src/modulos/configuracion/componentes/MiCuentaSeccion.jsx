@@ -58,6 +58,11 @@ export default function AccountSection({ user, onUserChange, notify }) {
           </div>
 
           <div className="account-field">
+            <span className="account-field-label">Número de Identificación</span>
+            <span className="account-field-value mono">{user?.identification || 'No registrado'}</span>
+          </div>
+
+          <div className="account-field">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
               <span className="account-field-label">Correo Electrónico</span>
               {!editingEmail && (

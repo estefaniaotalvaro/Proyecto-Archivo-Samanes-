@@ -30,6 +30,17 @@ export const ACCOUNTING_SUBGROUPS_RF07 = ['Samanes', 'Inversiones', 'Jardines'];
 
 export const CLASSIFICATION_GROUPS = ['Contabilidad', 'Históricos', 'Grados', 'General'];
 
+export const STUDENT_PDF_TYPES = [
+  'Registro civil',
+  'Documento de identidad',
+  'Ficha de matrícula',
+  'Certificados',
+  'Documentación académica',
+  'Documento médico / seguimiento',
+  'Vida Estudiantil',
+  'Otro documento institucional'
+];
+
 export const SCHEDULE_2027 = [
   { mes: 'Enero', actividad: 'Revisión del sistema actual, diagnóstico y consolidación de las bases de datos existentes en Excel.' },
   { mes: 'Febrero', actividad: 'Identificación de necesidades, definición de requerimientos y estructura de la plataforma.' },

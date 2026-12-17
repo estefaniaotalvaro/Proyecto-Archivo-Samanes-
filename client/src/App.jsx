@@ -1,17 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { api, getToken, setToken } from './api.js';
 import Layout from './componentes/EstructuraPrincipal.jsx';
 import LoadingState from './componentes/EstadoCarga.jsx';
+import EmptyState from './componentes/EstadoVacio.jsx';
 import LoginPage from './modulos/autenticacion/InicioSesionPagina.jsx';
 import DashboardPage from './modulos/inicio/PanelGeneralPagina.jsx';
 import DocumentsPage from './modulos/documental/DocumentosPagina.jsx';
 import InventoryPage from './modulos/documental/InventarioPagina.jsx';
 import LoansPage from './modulos/documental/PrestamosPagina.jsx';
+import StaffLoanRequestPage from './modulos/documental/SolicitudPrestamoFuncionarioPagina.jsx';
 import StudentsPage from './modulos/documental/EstudiantesPagina.jsx';
 import DocumentSearchPage from './modulos/documental/BusquedaDocumentalPagina.jsx';
 import AccountingPage from './modulos/contabilidad/ContabilidadPagina.jsx';
 import HistoricalModulePage from './modulos/historicos/HistoricosPagina.jsx';
 import ReportsPage from './modulos/reportes/ReportesPagina.jsx';
+import AccessRequestsPage from './modulos/autenticacion/SolicitudesAccesoPagina.jsx';
+import UsersManagementPage from './modulos/autenticacion/GestionUsuariosPagina.jsx';
 import SettingsPage from './modulos/configuracion/ConfiguracionPagina.jsx';
 import ProjectInfoPage from './modulos/institucional/ProyectoInfoPagina.jsx';
 
@@ -24,6 +29,61 @@ const EMPTY_CATALOGS = {
 
 const DEFAULT_PREFS = { theme: 'light', density: 'comfortable' };
 const PREFS_STORAGE_KEY = 'samanes_archivo_prefs';
+
+const PAGE_REQUIRED_PERMISSION = {
+  dashboard: 'panel:ver',
+  documents: 'documental:gestionar',
+  inventory: 'documental:gestionar',
+  loans: 'prestamos:gestionar',
+  'my-loans': 'prestamos:solicitar',
+  students: 'estudiantes:consultar',
+  'document-search': 'documental:gestionar',
+  accounting: 'contabilidad:gestionar',
+  historical: 'historicos:gestionar',
+  'historical-movements': 'historicos:gestionar',
+  reports: 'reportes:gestionar',
+  'access-requests': 'sistema:admin',
+  users: 'sistema:admin',
+  settings: 'cuenta:propia',
+  project: 'panel:ver'
+};
+
+function getEffectivePermissions(user) {
+  if (!user) return [];
+  if (Array.isArray(user.permissions) && user.permissions.length > 0) {
+    return user.permissions;
+  }
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'archivista') {
+    return [
+      'sistema:admin',
+      'panel:ver',
+      'documental:gestionar',
+      'contabilidad:gestionar',
+      'historicos:gestionar',
+      'reportes:gestionar',
+      'estudiantes:consultar',
+      'estudiantes:gestionar',
+      'prestamos:solicitar',
+      'prestamos:gestionar',
+      'cuenta:propia'
+    ];
+  }
+  if (['docente', 'coordinador', 'psicólogo', 'psicologo', 'rector', 'administrativo'].includes(role)) {
+    return ['estudiantes:consultar', 'prestamos:solicitar', 'cuenta:propia'];
+  }
+  return [];
+}
+
+function hasPermission(user, perm) {
+  if (!perm) return true;
+  if (!user) return false;
+  return getEffectivePermissions(user).includes(perm);
+}
+
+function getDefaultPageForUser(user) {
+  return hasPermission(user, 'panel:ver') ? 'dashboard' : 'students';
+}
 
 function loadCachedPrefs() {
   try {
@@ -98,6 +158,7 @@ export default function App() {
       try {
         const res = await api.get('/api/auth/me');
         setUser(res.user);
+        setActivePage(getDefaultPageForUser(res.user));
         if (res.user?.preferences) {
           updatePreferences(res.user.preferences);
         }
@@ -125,7 +186,7 @@ export default function App() {
       updatePreferences(loggedUser.preferences);
     }
     await loadCatalogs();
-    setActivePage('dashboard');
+    setActivePage(getDefaultPageForUser(loggedUser));
     notify(`Bienvenido(a), ${loggedUser.full_name}.`);
   };
 
@@ -135,7 +196,17 @@ export default function App() {
     setActivePage('dashboard');
   };
 
+  const handleNavigate = (page) => {
+    const needed = PAGE_REQUIRED_PERMISSION[page];
+    if (!hasPermission(user, needed)) {
+      notify('Acceso denegado: su rol institucional no cuenta con permisos para este módulo.', 'error');
+      return;
+    }
+    setActivePage(page);
+  };
+
   const handleQuickSearch = (query) => {
+    if (!hasPermission(user, 'documental:gestionar')) return;
     setSearchSeed(query);
     setActivePage('document-search');
   };
@@ -152,56 +223,79 @@ export default function App() {
     return <LoginPage onSuccess={handleLoginSuccess} />;
   }
 
+  const pageAllowed = hasPermission(user, PAGE_REQUIRED_PERMISSION[activePage]);
+
   return (
     <>
       <Layout
         user={user}
         activePage={activePage}
-        onNavigate={(page) => setActivePage(page)}
+        onNavigate={handleNavigate}
         onQuickSearch={handleQuickSearch}
         onLogout={handleLogout}
       >
-        {activePage === 'dashboard' && <DashboardPage onNavigate={setActivePage} />}
+        {!pageAllowed ? (
+          <div className="card">
+            <EmptyState
+              icon={ShieldAlert}
+              title="Acceso denegado"
+              description="Su perfil institucional no cuenta con permisos para acceder a este módulo."
+              action={
+                <button type="button" className="btn btn-primary" onClick={() => setActivePage(getDefaultPageForUser(user))}>
+                  Ir a mi módulo principal
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {activePage === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
 
-        {/* Módulo A: Gestión Documental */}
-        {activePage === 'documents' && <DocumentsPage user={user} catalogs={catalogs} notify={notify} />}
-        {activePage === 'inventory' && <InventoryPage catalogs={catalogs} notify={notify} />}
-        {activePage === 'loans' && <LoansPage catalogs={catalogs} notify={notify} />}
-        {activePage === 'students' && <StudentsPage notify={notify} />}
-        {activePage === 'document-search' && (
-          <DocumentSearchPage catalogs={catalogs} initialQuery={searchSeed} notify={notify} />
-        )}
+            {/* Módulo A: Gestión Documental */}
+            {activePage === 'documents' && <DocumentsPage user={user} catalogs={catalogs} notify={notify} />}
+            {activePage === 'inventory' && <InventoryPage catalogs={catalogs} notify={notify} />}
+            {activePage === 'loans' && <LoansPage catalogs={catalogs} notify={notify} />}
+            {activePage === 'my-loans' && <StaffLoanRequestPage user={user} notify={notify} />}
+            {activePage === 'students' && <StudentsPage user={user} notify={notify} />}
+            {activePage === 'document-search' && (
+              <DocumentSearchPage catalogs={catalogs} initialQuery={searchSeed} notify={notify} />
+            )}
 
-        {/* Módulo B: Contabilidad */}
-        {activePage === 'accounting' && (
-          <AccountingPage
-            user={user}
-            catalogs={catalogs}
-            onReloadCatalogs={loadCatalogs}
-            notify={notify}
-          />
-        )}
+            {/* Módulo B: Contabilidad */}
+            {activePage === 'accounting' && (
+              <AccountingPage
+                user={user}
+                catalogs={catalogs}
+                onReloadCatalogs={loadCatalogs}
+                notify={notify}
+              />
+            )}
 
-        {/* Módulo C: Históricos y Trazabilidad */}
-        {activePage === 'historical' && (
-          <HistoricalModulePage key="hist-records" catalogs={catalogs} initialTab="records" notify={notify} />
-        )}
-        {activePage === 'historical-movements' && (
-          <HistoricalModulePage key="hist-movements" catalogs={catalogs} initialTab="movements" notify={notify} />
-        )}
+            {/* Módulo C: Históricos y Trazabilidad */}
+            {activePage === 'historical' && (
+              <HistoricalModulePage key="hist-records" catalogs={catalogs} initialTab="records" notify={notify} />
+            )}
+            {activePage === 'historical-movements' && (
+              <HistoricalModulePage key="hist-movements" catalogs={catalogs} initialTab="movements" notify={notify} />
+            )}
 
-        {/* Transversal: Reportes, Configuración y Proyecto */}
-        {activePage === 'reports' && <ReportsPage catalogs={catalogs} notify={notify} />}
-        {activePage === 'settings' && (
-          <SettingsPage
-            user={user}
-            onUserChange={setUser}
-            preferences={preferences}
-            onPreferencesChange={updatePreferences}
-            notify={notify}
-          />
+            {/* Transversal: Reportes, Solicitudes, Usuarios, Configuración y Proyecto */}
+            {activePage === 'reports' && <ReportsPage catalogs={catalogs} notify={notify} />}
+            {activePage === 'access-requests' && <AccessRequestsPage catalogs={catalogs} notify={notify} />}
+            {activePage === 'users' && <UsersManagementPage user={user} catalogs={catalogs} notify={notify} />}
+            {activePage === 'settings' && (
+              <SettingsPage
+                user={user}
+                catalogs={catalogs}
+                onUserChange={setUser}
+                preferences={preferences}
+                onPreferencesChange={updatePreferences}
+                notify={notify}
+              />
+            )}
+            {activePage === 'project' && <ProjectInfoPage />}
+          </>
         )}
-        {activePage === 'project' && <ProjectInfoPage />}
       </Layout>
 
       <div className="toast-container" aria-live="polite">

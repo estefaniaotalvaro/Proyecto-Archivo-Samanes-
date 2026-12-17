@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { COLS, db, formatDbError, logMovement, resolveAccountingCategory } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.DOCUMENTAL_GESTIONAR));
 
 // Listar Carpetas (RF07, RF08, RF10, RF11, RF12, RF13, RF29, RF30)
 router.get('/folders', (req, res) => {
@@ -71,13 +72,13 @@ router.get('/folders', (req, res) => {
   res.json({ folders: db.prepare(sql).all(...params) });
 });
 
-// Detalles de carpeta (RF13)
+// Detalles de carpeta y expediente digital completo (RF13)
 router.get('/folders/:id', (req, res) => {
   const id = Number(req.params.id);
   const folder = db.prepare(`
     SELECT ${COLS.carpeta('c.')},
-      cj.codigo AS box_code, cj.etiqueta_nivel AS level_label, cj.maximo_carpetas AS max_folders,
-      e.id AS shelf_id, e.codigo AS shelf_code, e.nombre AS shelf_name, e.area_ubicacion AS location_area,
+      cj.codigo AS box_code, cj.etiqueta_nivel AS level_label, cj.maximo_carpetas AS max_folders, cj.descripcion AS box_description,
+      e.id AS shelf_id, e.codigo AS shelf_code, e.nombre AS shelf_name, e.categoria_documental AS shelf_category, e.area_ubicacion AS location_area,
       d.nombre AS dependency_name,
       td.nombre AS document_type_name,
       COALESCE(NULLIF(c.categoria_contable, ''), cc.codigo, '') AS accounting_category_code,
@@ -92,6 +93,33 @@ router.get('/folders/:id', (req, res) => {
   `).get(id);
 
   if (!folder) return res.status(404).json({ error: 'Carpeta no encontrada.' });
+
+  const students = db.prepare(`
+    SELECT ${COLS.estudiante('es.')}
+    FROM estudiantes es
+    WHERE es.id_carpeta = ?
+    ORDER BY es.nombre_completo ASC
+  `).all(id);
+
+  const studentPdfs = db.prepare(`
+    SELECT ${COLS.pdfEstudiante('pe.')},
+      es.nombre_completo AS student_name,
+      es.identificacion AS student_identification,
+      es.grado AS student_grade
+    FROM pdfs_estudiantes pe
+    JOIN estudiantes es ON es.id = pe.id_estudiante
+    WHERE pe.id_carpeta = ? OR es.id_carpeta = ?
+    ORDER BY pe.id DESC
+  `).all(id, id);
+
+  const documents = db.prepare(`
+    SELECT ${COLS.documentoRecibido('dr.')}, d.nombre AS dependency_name, td.nombre AS document_type_name
+    FROM documentos_recibidos dr
+    JOIN dependencias d ON d.id = dr.id_dependencia
+    JOIN tipos_documentales td ON td.id = dr.id_tipo_documento
+    WHERE dr.id_carpeta = ?
+    ORDER BY dr.fecha_recepcion DESC, dr.id DESC
+  `).all(id);
 
   const expedientes = db.prepare(`
     SELECT ${COLS.expediente('ex.')}, d.nombre AS dependency_name, td.nombre AS document_type_name
@@ -116,7 +144,7 @@ router.get('/folders/:id', (req, res) => {
   const loanHistory = db.prepare(`
     SELECT p.id, p.consecutivo AS consecutive, p.fecha_solicitud AS request_date,
       p.fecha_entrega AS delivery_date, p.fecha_vencimiento AS due_date,
-      p.fecha_devolucion AS return_date, p.estado AS status,
+      p.fecha_devolucion AS return_date, p.estado AS status, p.motivo AS purpose,
       rp.nombre_completo AS borrower_name, rp.identificacion AS borrower_id
     FROM elementos_prestamo ep
     JOIN prestamos p ON p.id = ep.id_prestamo
@@ -133,7 +161,7 @@ router.get('/folders/:id', (req, res) => {
     ORDER BY m.id DESC LIMIT 30
   `).all(id);
 
-  res.json({ folder, expedientes, notes, loanHistory, movements });
+  res.json({ folder, students, studentPdfs, documents, expedientes, notes, loanHistory, movements });
 });
 
 // Crear Carpeta (RF08, RF11 validación de capacidad de caja)
@@ -158,6 +186,10 @@ router.post('/folders', (req, res) => {
     return res.status(400).json({
       error: 'Código, nombre, caja, dependencia y tipo documental son obligatorios.'
     });
+  }
+  const cleanCode = code.trim().toUpperCase();
+  if (db.prepare('SELECT id FROM carpetas WHERE LOWER(codigo) = LOWER(?)').get(cleanCode)) {
+    return res.status(400).json({ error: `Ya existe una carpeta registrada con el código "${cleanCode}".` });
   }
 
   // RF11: Control de cantidades de carpetas por caja
@@ -408,6 +440,10 @@ router.post('/expedientes', (req, res) => {
 
   if (!code?.trim() || !name?.trim() || !folder_id || !dependency_id || !document_type_id) {
     return res.status(400).json({ error: 'Código, nombre, carpeta, dependencia y tipo documental son obligatorios.' });
+  }
+  const cleanExpCode = code.trim().toUpperCase();
+  if (db.prepare('SELECT id FROM expedientes WHERE LOWER(codigo) = LOWER(?)').get(cleanExpCode)) {
+    return res.status(400).json({ error: `Ya existe un expediente registrado con el código "${cleanExpCode}".` });
   }
 
   try {

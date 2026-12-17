@@ -1,9 +1,42 @@
 import { Router } from 'express';
 import { COLS, db, formatDbError, generateConsecutive, logMovement, withTransaction } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
 router.use(requireAuth);
+
+const canRequestLoans = requirePermission(PERMISOS.PRESTAMOS_SOLICITAR, PERMISOS.PRESTAMOS_GESTIONAR);
+const canManageLoans = requirePermission(PERMISOS.PRESTAMOS_GESTIONAR);
+
+function findOrCreateStaffBorrower(user) {
+  let borrower = null;
+  if (user.identification) {
+    borrower = db.prepare('SELECT * FROM responsables_prestamo WHERE LOWER(identificacion) = LOWER(?)').get(user.identification);
+  }
+  if (!borrower && user.email) {
+    borrower = db.prepare("SELECT * FROM responsables_prestamo WHERE correo_electronico != '' AND LOWER(correo_electronico) = LOWER(?)").get(user.email);
+  }
+  if (borrower) return borrower;
+
+  const staff = user.staff_id
+    ? db.prepare('SELECT id_dependencia FROM funcionarios_institucionales WHERE id = ?').get(user.staff_id)
+    : null;
+  const fallbackId = user.identification || `USR-${user.id}`;
+  const r = db.prepare(`
+    INSERT INTO responsables_prestamo (
+      nombre_completo, identificacion, cargo, id_dependencia, telefono, correo_electronico, activo, observaciones
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, 'Vinculado automáticamente desde cuenta institucional')
+  `).run(
+    user.full_name,
+    fallbackId,
+    user.position || user.role,
+    staff?.id_dependencia ?? null,
+    user.phone || '',
+    user.email || ''
+  );
+  return db.prepare('SELECT * FROM responsables_prestamo WHERE id = ?').get(r.lastInsertRowid);
+}
 
 function enrichLoans(loans) {
   if (!loans.length) return [];
@@ -38,8 +71,187 @@ function enrichLoans(loans) {
   });
 }
 
+// ============================================================================
+// ENDPOINTS PARA FUNCIONARIOS (CONSULTA DE DISPONIBILIDAD Y SOLICITUDES PROPIAS)
+// ============================================================================
+
+// Consultar carpetas y su estado de disponibilidad (Disponible / En préstamo / En revisión / Archivada)
+router.get('/available-folders', canRequestLoans, (req, res) => {
+  const { q = '', status = '' } = req.query;
+  const where = [];
+  const params = [];
+
+  if (q.trim()) {
+    const like = `%${q.trim()}%`;
+    where.push('(c.codigo LIKE ? OR c.nombre LIKE ? OR d.nombre LIKE ? OR c.grupo_clasificacion LIKE ? OR c.subclasificacion LIKE ?)');
+    params.push(like, like, like, like, like);
+  }
+  if (status) {
+    where.push('c.estado = ?');
+    params.push(status);
+  }
+
+  const folders = db.prepare(`
+    SELECT c.id, c.codigo AS code, c.nombre AS name, c.grupo_clasificacion AS classification_group,
+      c.subclasificacion AS classification_sub, c.anio AS year, c.estado AS status,
+      d.nombre AS dependency_name, td.nombre AS document_type_name,
+      cj.codigo AS box_code, e.codigo AS shelf_code, e.area_ubicacion AS location_area
+    FROM carpetas c
+    JOIN cajas cj ON cj.id = c.id_caja
+    JOIN estantes e ON e.id = cj.id_estante
+    JOIN dependencias d ON d.id = c.id_dependencia
+    JOIN tipos_documentales td ON td.id = c.id_tipo_documento
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY CASE c.estado WHEN 'Disponible' THEN 0 WHEN 'En préstamo' THEN 1 ELSE 2 END, c.codigo ASC
+  `).all(...params);
+
+  res.json({ folders });
+});
+
+// Consultar únicamente los préstamos y solicitudes realizados por el funcionario autenticado
+router.get('/my-loans', canRequestLoans, (req, res) => {
+  let borrower = null;
+  if (req.user.identification) {
+    borrower = db.prepare('SELECT id FROM responsables_prestamo WHERE LOWER(identificacion) = LOWER(?)').get(req.user.identification);
+  }
+  if (!borrower && req.user.email) {
+    borrower = db.prepare("SELECT id FROM responsables_prestamo WHERE correo_electronico != '' AND LOWER(correo_electronico) = LOWER(?)").get(req.user.email);
+  }
+  if (!borrower) {
+    return res.json({ loans: [] });
+  }
+
+  const loans = db.prepare(`
+    SELECT ${COLS.prestamo('p.')},
+      rp.nombre_completo AS borrower_name, rp.identificacion AS borrower_identification,
+      rp.cargo AS borrower_role, rp.telefono AS borrower_phone,
+      d.id AS borrower_dependency_id, d.nombre AS borrower_dependency_name
+    FROM prestamos p
+    JOIN responsables_prestamo rp ON rp.id = p.id_responsable
+    LEFT JOIN dependencias d ON d.id = rp.id_dependencia
+    WHERE p.id_responsable = ?
+    ORDER BY p.id DESC
+  `).all(borrower.id);
+
+  res.json({ loans: enrichLoans(loans) });
+});
+
+// Solicitar préstamo de una o más carpetas (queda en estado Solicitado hasta entrega por Archivista)
+router.post('/request', canRequestLoans, (req, res) => {
+  const { folder_ids = [], due_date = '', purpose = '', observations = '' } = req.body || {};
+  const today = new Date().toISOString().slice(0, 10);
+
+  if (!Array.isArray(folder_ids) || folder_ids.length === 0) {
+    return res.status(400).json({ error: 'Debe seleccionar al menos una carpeta disponible para solicitar en préstamo.' });
+  }
+  if (!due_date || due_date < today) {
+    return res.status(400).json({ error: 'La fecha estimada de devolución es obligatoria y no puede ser anterior a hoy.' });
+  }
+  if (!String(purpose).trim()) {
+    return res.status(400).json({ error: 'Indique el motivo o propósito de la solicitud de préstamo.' });
+  }
+
+  const uniqueIds = [...new Set(folder_ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))];
+  const resolvedItems = [];
+  for (const fid of uniqueIds) {
+    const folder = db.prepare('SELECT * FROM carpetas WHERE id = ?').get(fid);
+    if (!folder) {
+      return res.status(400).json({ error: 'Una de las carpetas seleccionadas no existe.' });
+    }
+    if (folder.estado !== 'Disponible') {
+      return res.status(400).json({
+        error: `La carpeta ${folder.codigo} no está disponible actualmente (estado: ${folder.estado}).`
+      });
+    }
+    const existingPending = db.prepare(`
+      SELECT p.consecutivo, p.estado
+      FROM elementos_prestamo ep
+      JOIN prestamos p ON p.id = ep.id_prestamo
+      WHERE ep.id_carpeta = ? AND p.estado IN ('Solicitado', 'En préstamo')
+      LIMIT 1
+    `).get(folder.id);
+    if (existingPending) {
+      return res.status(400).json({
+        error: `La carpeta ${folder.codigo} ya tiene una operación activa (${existingPending.consecutivo} — ${existingPending.estado}). No se permiten solicitudes duplicadas.`
+      });
+    }
+    resolvedItems.push({
+      tipo_elemento: 'carpeta',
+      id_carpeta: folder.id,
+      id_expediente: null,
+      etiqueta_elemento: `${folder.codigo} – ${folder.nombre}`
+    });
+  }
+
+  if (resolvedItems.length === 0) {
+    return res.status(400).json({ error: 'Seleccione al menos una carpeta válida.' });
+  }
+
+  const borrower = findOrCreateStaffBorrower(req.user);
+  const consecutive = generateConsecutive('prestamos', 'PRE');
+
+  try {
+    const loanId = withTransaction(() => {
+      const r = db.prepare(`
+        INSERT INTO prestamos (
+          consecutivo, id_responsable, fecha_solicitud, fecha_entrega, fecha_vencimiento,
+          estado, motivo, observaciones, creado_por
+        ) VALUES (?, ?, ?, '', ?, 'Solicitado', ?, ?, ?)
+      `).run(
+        consecutive,
+        borrower.id,
+        today,
+        due_date,
+        String(purpose).trim(),
+        String(observations || '').trim(),
+        req.user.full_name
+      );
+
+      const createdLoanId = Number(r.lastInsertRowid);
+      const insertItem = db.prepare(
+        'INSERT INTO elementos_prestamo (id_prestamo, tipo_elemento, id_carpeta, id_expediente, etiqueta_elemento) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const ri of resolvedItems) {
+        insertItem.run(createdLoanId, ri.tipo_elemento, ri.id_carpeta, ri.id_expediente, ri.etiqueta_elemento);
+      }
+
+      logMovement({
+        movement_date: today,
+        movement_type: 'Solicitud Préstamo',
+        entity_type: 'loan',
+        entity_id: createdLoanId,
+        entity_code: consecutive,
+        entity_title: `${resolvedItems.length} carpeta(s): ${resolvedItems.map((i) => i.etiqueta_elemento).join(', ').slice(0, 160)}`,
+        dependency_id: borrower.id_dependencia,
+        user_id: req.user.id,
+        responsible_name: req.user.full_name,
+        details: `Solicitud de préstamo enviada por ${req.user.full_name} (${req.user.role}). Devolución estimada: ${due_date}.`,
+        user_name: req.user.full_name
+      });
+
+      return createdLoanId;
+    });
+
+    const created = db.prepare(`
+      SELECT ${COLS.prestamo('p.')}, rp.nombre_completo AS borrower_name, rp.identificacion AS borrower_identification
+      FROM prestamos p JOIN responsables_prestamo rp ON rp.id = p.id_responsable WHERE p.id = ?
+    `).get(loanId);
+
+    res.status(201).json({
+      loan: enrichLoans([created])[0],
+      message: `Solicitud ${consecutive} registrada correctamente. Queda pendiente de entrega por el Área de Archivo.`
+    });
+  } catch (err) {
+    res.status(400).json({ error: formatDbError(err) });
+  }
+});
+
+// ============================================================================
+// GESTIÓN INTEGRAL DE PRÉSTAMOS (EXCLUSIVO ARCHIVISTA)
+// ============================================================================
+
 // RF15, RF16, RF18: Consultar solicitudes de préstamo y préstamos pendientes
-router.get('/', (req, res) => {
+router.get('/', canManageLoans, (req, res) => {
   const { q = '', status = '', borrower_id = '', pending_only = '', from_date = '', to_date = '' } = req.query;
   const where = [];
   const params = [];
@@ -77,12 +289,12 @@ router.get('/', (req, res) => {
   res.json({ loans: enrichLoans(loans) });
 });
 
-router.get('/next-consecutive', (_req, res) => {
+router.get('/next-consecutive', canManageLoans, (_req, res) => {
   res.json({ consecutive: generateConsecutive('prestamos', 'PRE') });
 });
 
 // RF14, RF16, RF17: Registrar solicitud de préstamo (con carpetas y/o expedientes)
-router.post('/', (req, res) => {
+router.post('/', canManageLoans, (req, res) => {
   const {
     consecutive,
     borrower_id,
@@ -120,6 +332,18 @@ router.post('/', (req, res) => {
       if (folder.estado === 'En préstamo' && status === 'En préstamo') {
         return res.status(400).json({ error: `La carpeta ${folder.codigo} ya se encuentra en préstamo.` });
       }
+      const dupFolderLoan = db.prepare(`
+        SELECT p.consecutivo, p.estado
+        FROM elementos_prestamo ep
+        JOIN prestamos p ON p.id = ep.id_prestamo
+        WHERE ep.id_carpeta = ? AND p.estado IN ('Solicitado', 'En préstamo')
+        LIMIT 1
+      `).get(folder.id);
+      if (dupFolderLoan) {
+        return res.status(400).json({
+          error: `La carpeta ${folder.codigo} ya está incluida en una solicitud o préstamo activo (${dupFolderLoan.consecutivo}).`
+        });
+      }
       resolvedItems.push({
         tipo_elemento: 'carpeta',
         id_carpeta: folder.id,
@@ -131,6 +355,18 @@ router.post('/', (req, res) => {
       if (!exp) return res.status(400).json({ error: 'Uno de los expedientes seleccionados no existe.' });
       if (exp.estado === 'En préstamo' && status === 'En préstamo') {
         return res.status(400).json({ error: `El expediente ${exp.codigo} ya se encuentra en préstamo.` });
+      }
+      const dupExpLoan = db.prepare(`
+        SELECT p.consecutivo, p.estado
+        FROM elementos_prestamo ep
+        JOIN prestamos p ON p.id = ep.id_prestamo
+        WHERE ep.id_expediente = ? AND p.estado IN ('Solicitado', 'En préstamo')
+        LIMIT 1
+      `).get(exp.id);
+      if (dupExpLoan) {
+        return res.status(400).json({
+          error: `El expediente ${exp.codigo} ya está incluido en una solicitud o préstamo activo (${dupExpLoan.consecutivo}).`
+        });
       }
       resolvedItems.push({
         tipo_elemento: 'expediente',
@@ -216,7 +452,7 @@ router.post('/', (req, res) => {
 });
 
 // Entregar un préstamo solicitado (Solicitado -> En préstamo)
-router.post('/:id/deliver', (req, res) => {
+router.post('/:id/deliver', canManageLoans, (req, res) => {
   const id = Number(req.params.id);
   const loan = db.prepare(`
     SELECT p.*, rp.nombre_completo AS borrower_name, rp.id_dependencia AS borrower_dependency_id
@@ -262,7 +498,7 @@ router.post('/:id/deliver', (req, res) => {
 });
 
 // RF17: Registrar devolución de préstamo
-router.post('/:id/return', (req, res) => {
+router.post('/:id/return', canManageLoans, (req, res) => {
   const id = Number(req.params.id);
   const loan = db.prepare(`
     SELECT p.*, rp.nombre_completo AS borrower_name, rp.id_dependencia AS borrower_dependency_id
@@ -315,7 +551,7 @@ router.post('/:id/return', (req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/:id/cancel', (req, res) => {
+router.post('/:id/cancel', canManageLoans, (req, res) => {
   const id = Number(req.params.id);
   const loan = db.prepare(`
     SELECT p.*, rp.nombre_completo AS borrower_name, rp.id_dependencia AS borrower_dependency_id

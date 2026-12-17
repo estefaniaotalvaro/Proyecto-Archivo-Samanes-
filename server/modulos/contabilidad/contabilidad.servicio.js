@@ -290,6 +290,9 @@ export function createAccountingDocument(payload, user) {
   const finalConsecutive = consecutive?.trim()
     ? consecutive.trim().toUpperCase()
     : generateConsecutive('documentos_recibidos', 'ENT');
+  if (db.prepare('SELECT id FROM documentos_recibidos WHERE LOWER(consecutivo) = LOWER(?)').get(finalConsecutive)) {
+    throw Object.assign(new Error(`Ya existe un documento contable o recibido con el consecutivo "${finalConsecutive}".`), { statusCode: 400 });
+  }
   const finalReceivedBy = received_by?.trim() || user.full_name;
   const qty = Math.max(1, Number(quantity) || 1);
   const resolvedCat = resolveAccountingCategory(accounting_category, accounting_category_id);
@@ -471,6 +474,10 @@ export function createAccountingFolder(payload, user) {
     notes = ''
   } = payload;
 
+  const cleanCode = code.trim().toUpperCase();
+  if (db.prepare('SELECT id FROM carpetas WHERE LOWER(codigo) = LOWER(?)').get(cleanCode)) {
+    throw Object.assign(new Error(`Ya existe una carpeta registrada con el código "${cleanCode}".`), { statusCode: 400 });
+  }
   const box = db.prepare(
     'SELECT cj.*, e.codigo AS shelf_code FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?'
   ).get(Number(box_id));
@@ -544,7 +551,11 @@ export function updateAccountingFolder(id, payload, user) {
 
   const nextBoxId = Number(box_id);
   if (nextBoxId !== existing.id_caja) {
-    const box = db.prepare('SELECT * FROM cajas WHERE id = ?').get(nextBoxId);
+    const cleanCode = code.trim().toUpperCase();
+  if (db.prepare('SELECT id FROM carpetas WHERE LOWER(codigo) = LOWER(?)').get(cleanCode)) {
+    throw Object.assign(new Error(`Ya existe una carpeta registrada con el código "${cleanCode}".`), { statusCode: 400 });
+  }
+  const box = db.prepare('SELECT * FROM cajas WHERE id = ?').get(nextBoxId);
     if (!box) throw Object.assign(new Error('La caja destino no existe.'), { statusCode: 400 });
     const currentInBox = db.prepare('SELECT COUNT(*) AS c FROM carpetas WHERE id_caja = ?').get(box.id).c;
     if (currentInBox >= box.maximo_carpetas) {
@@ -583,7 +594,11 @@ export function updateAccountingFolder(id, payload, user) {
   );
 
   if (nextBoxId !== existing.id_caja) {
-    const box = db.prepare('SELECT cj.codigo, e.codigo AS shelf_code FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?').get(nextBoxId);
+    const cleanCode = code.trim().toUpperCase();
+  if (db.prepare('SELECT id FROM carpetas WHERE LOWER(codigo) = LOWER(?)').get(cleanCode)) {
+    throw Object.assign(new Error(`Ya existe una carpeta registrada con el código "${cleanCode}".`), { statusCode: 400 });
+  }
+  const box = db.prepare('SELECT cj.codigo, e.codigo AS shelf_code FROM cajas cj JOIN estantes e ON e.id = cj.id_estante WHERE cj.id = ?').get(nextBoxId);
     logMovement({
       movement_type: 'Ubicación',
       entity_type: 'folder',

@@ -7,10 +7,12 @@ import {
   db,
   formatDbError
 } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
 router.use(requireAuth);
+const canManageCatalogs = requirePermission(PERMISOS.DOCUMENTAL_GESTIONAR);
 
 router.get('/all', (_req, res) => {
   const dependencies = db.prepare(`SELECT ${COLS.dependencia()} FROM dependencias ORDER BY nombre ASC`).all();
@@ -31,7 +33,7 @@ router.get('/all', (_req, res) => {
 });
 
 // Dependencias CRUD (RF10)
-router.post('/dependencies', (req, res) => {
+router.post('/dependencies', canManageCatalogs, (req, res) => {
   const { code, name, description = '' } = req.body || {};
   if (!code?.trim() || !name?.trim()) {
     return res.status(400).json({ error: 'Código y nombre de la dependencia son obligatorios.' });
@@ -48,7 +50,7 @@ router.post('/dependencies', (req, res) => {
   }
 });
 
-router.put('/dependencies/:id', (req, res) => {
+router.put('/dependencies/:id', canManageCatalogs, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM dependencias WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Dependencia no encontrada.' });
@@ -70,7 +72,7 @@ router.put('/dependencies/:id', (req, res) => {
   }
 });
 
-router.delete('/dependencies/:id', (req, res) => {
+router.delete('/dependencies/:id', canManageCatalogs, (req, res) => {
   try {
     db.prepare('DELETE FROM dependencias WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
@@ -80,7 +82,7 @@ router.delete('/dependencies/:id', (req, res) => {
 });
 
 // Tipos Documentales CRUD (RF10)
-router.post('/document-types', (req, res) => {
+router.post('/document-types', canManageCatalogs, (req, res) => {
   const { code, name, description = '' } = req.body || {};
   if (!code?.trim() || !name?.trim()) {
     return res.status(400).json({ error: 'Código y nombre del tipo documental son obligatorios.' });
@@ -99,7 +101,7 @@ router.post('/document-types', (req, res) => {
   }
 });
 
-router.put('/document-types/:id', (req, res) => {
+router.put('/document-types/:id', canManageCatalogs, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare("SELECT * FROM tipos_documentales WHERE id = ? AND tipo_categoria = 'general'").get(id);
   if (!existing) return res.status(404).json({ error: 'Tipo documental no encontrado.' });
@@ -121,7 +123,7 @@ router.put('/document-types/:id', (req, res) => {
   }
 });
 
-router.delete('/document-types/:id', (req, res) => {
+router.delete('/document-types/:id', canManageCatalogs, (req, res) => {
   try {
     db.prepare("DELETE FROM tipos_documentales WHERE id = ? AND tipo_categoria = 'general'").run(Number(req.params.id));
     res.json({ ok: true });
@@ -131,7 +133,7 @@ router.delete('/document-types/:id', (req, res) => {
 });
 
 // Categorías Contables CRUD (RF29: RC1, RC2, FC1, etc. — unificado en tipos_documentales)
-router.post('/accounting-categories', (req, res) => {
+router.post('/accounting-categories', canManageCatalogs, (req, res) => {
   const { code, name, description = '' } = req.body || {};
   if (!code?.trim() || !name?.trim()) {
     return res.status(400).json({ error: 'Código (ej. RC1, FC1) y nombre son obligatorios.' });
@@ -150,7 +152,7 @@ router.post('/accounting-categories', (req, res) => {
   }
 });
 
-router.put('/accounting-categories/:id', (req, res) => {
+router.put('/accounting-categories/:id', canManageCatalogs, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare("SELECT * FROM tipos_documentales WHERE id = ? AND tipo_categoria = 'contable'").get(id);
   if (!existing) return res.status(404).json({ error: 'Categoría contable no encontrada.' });
@@ -172,7 +174,7 @@ router.put('/accounting-categories/:id', (req, res) => {
   }
 });
 
-router.delete('/accounting-categories/:id', (req, res) => {
+router.delete('/accounting-categories/:id', canManageCatalogs, (req, res) => {
   try {
     db.prepare("DELETE FROM tipos_documentales WHERE id = ? AND tipo_categoria = 'contable'").run(Number(req.params.id));
     res.json({ ok: true });

@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { COLS, db, formatDbError, generateConsecutive, logMovement, resolveAccountingCategory } from '../../baseDatos.js';
-import { requireAuth } from '../../autenticacion.js';
+import { requireAuth, requirePermission } from '../../autenticacion.js';
+import { PERMISOS } from '../../permisos.js';
 
 const router = Router();
-router.use(requireAuth);
+router.use(requireAuth, requirePermission(PERMISOS.DOCUMENTAL_GESTIONAR));
 
 router.get('/next-consecutive', (_req, res) => {
   res.json({ consecutive: generateConsecutive('documentos_recibidos', 'ENT') });
@@ -187,6 +188,9 @@ router.post('/', (req, res) => {
   const finalConsecutive = consecutive?.trim()
     ? consecutive.trim().toUpperCase()
     : generateConsecutive('documentos_recibidos', 'ENT');
+  if (db.prepare('SELECT id FROM documentos_recibidos WHERE LOWER(consecutivo) = LOWER(?)').get(finalConsecutive)) {
+    return res.status(400).json({ error: `Ya existe un documento recibido con el consecutivo "${finalConsecutive}".` });
+  }
   const finalReceivedBy = received_by?.trim() || req.user.full_name;
   const qty = Math.max(1, Number(quantity) || 1);
 
